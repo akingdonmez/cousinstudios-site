@@ -5,15 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow, noarchive">
   <meta name="theme-color" content="#141926">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Chibi Frontier">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+  <link rel="icon" href="/assets/favicon.png">
   <title>Chibi Frontier Survival — Gizli Ön İzleme | Cousin Studios</title>
   <style>
     :root {
       --bg: #111622;
       --panel: #1b2234;
       --gold: #f5b731;
-      --gold-dim: #b47f1b;
       --cyan: #34d8e8;
       --text: #f3f5fa;
       --muted: #9aa7c2;
@@ -35,15 +39,18 @@
     }
     #game-shell {
       position: fixed;
-      inset: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: radial-gradient(circle at 50% 35%, #232d45 0%, #10141f 75%);
+      left: 0;
+      top: 0;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      background: #10141f;
     }
     #unity-canvas {
-      width: 100%;
-      height: 100%;
+      position: absolute;
+      inset: 0;
+      width: 100% !important;
+      height: 100% !important;
       display: block;
       background: #10141f;
       touch-action: none;
@@ -57,9 +64,9 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 24px;
+      padding: 20px;
       background: radial-gradient(circle at 50% 32%, #24304d 0%, #111622 72%);
-      transition: opacity 0.4s ease;
+      transition: opacity 0.35s ease;
     }
     #loader-overlay.hidden {
       opacity: 0;
@@ -70,7 +77,7 @@
       background: rgba(24, 31, 49, 0.94);
       border: 2px solid var(--gold);
       border-radius: 18px;
-      padding: 28px 24px 24px;
+      padding: 24px 22px 20px;
       box-shadow: 0 20px 55px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
       text-align: center;
     }
@@ -84,24 +91,24 @@
       text-transform: uppercase;
       color: #151924;
       background: linear-gradient(180deg, #ffd466, #eb9f1e);
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
     .title {
       margin: 0 0 6px;
-      font-size: clamp(22px, 4.5vw, 30px);
+      font-size: clamp(20px, 4.5vw, 28px);
       font-weight: 800;
       letter-spacing: 0.03em;
       color: #fff;
       text-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
     }
     .subtitle {
-      margin: 0 0 22px;
+      margin: 0 0 18px;
       font-size: 13px;
       color: var(--muted);
     }
     .progress-track {
       width: 100%;
-      height: 16px;
+      height: 15px;
       border-radius: 999px;
       background: #0d111b;
       border: 1px solid rgba(245, 183, 49, 0.45);
@@ -116,7 +123,7 @@
       transition: width 0.18s ease-out;
     }
     .progress-meta {
-      margin-top: 10px;
+      margin-top: 9px;
       display: flex;
       justify-content: space-between;
       font-size: 12px;
@@ -124,14 +131,14 @@
       font-weight: 600;
     }
     .controls-hint {
-      margin-top: 18px;
-      padding-top: 14px;
+      margin-top: 14px;
+      padding-top: 12px;
       border-top: 1px solid rgba(255, 255, 255, 0.08);
-      font-size: 12px;
+      font-size: 11.5px;
       color: #b7c4de;
-      line-height: 1.5;
+      line-height: 1.45;
     }
-    /* Discreet Fullscreen button (mid-left edge — completely clear of HUD & mobile attack buttons!) */
+    /* Discreet Fullscreen button (mid-left edge — completely clear of HUD & controls!) */
     #fs-btn {
       position: fixed;
       left: max(8px, env(safe-area-inset-left));
@@ -141,8 +148,8 @@
       width: 34px;
       height: 34px;
       border-radius: 10px;
-      border: 1.5px solid rgba(245, 183, 49, 0.55);
-      background: rgba(20, 25, 38, 0.65);
+      border: 1.5px solid rgba(245, 183, 49, 0.6);
+      background: rgba(20, 25, 38, 0.7);
       color: var(--gold);
       font-size: 16px;
       cursor: pointer;
@@ -150,12 +157,12 @@
       align-items: center;
       justify-content: center;
       backdrop-filter: blur(6px);
-      opacity: 0.72;
+      opacity: 0.78;
       transition: opacity 0.2s, transform 0.15s;
     }
     #fs-btn:hover { opacity: 1; transform: translateY(-50%) scale(1.06); }
-    /* Mobile Portrait Rotate Nudge */
-    #rotate-overlay {
+    /* Modal overlays (Rotate Prompt + iOS True Fullscreen Guide) */
+    .modal-overlay {
       position: fixed;
       inset: 0;
       z-index: 40;
@@ -163,15 +170,33 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 28px;
+      padding: 20px;
       text-align: center;
-      background: rgba(13, 17, 27, 0.94);
+      background: rgba(13, 17, 27, 0.92);
       backdrop-filter: blur(8px);
     }
-    #rotate-overlay.visible { display: flex; }
+    .modal-overlay.visible { display: flex; }
+    .ios-card {
+      width: min(440px, 92vw);
+      background: #1a2133;
+      border: 2px solid var(--gold);
+      border-radius: 16px;
+      padding: 20px 20px 18px;
+      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.65);
+    }
+    .ios-steps {
+      text-align: left;
+      margin: 12px 0 0;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(10, 14, 24, 0.65);
+      font-size: 13px;
+      color: #dbe4f5;
+      line-height: 1.6;
+    }
     .rotate-icon {
-      font-size: 46px;
-      margin-bottom: 12px;
+      font-size: 44px;
+      margin-bottom: 10px;
       animation: tilt 1.8s ease-in-out infinite;
     }
     @keyframes tilt {
@@ -179,7 +204,7 @@
       50% { transform: rotate(-90deg); }
     }
     .cta-row {
-      margin-top: 18px;
+      margin-top: 16px;
       display: flex;
       flex-wrap: wrap;
       gap: 10px;
@@ -188,8 +213,8 @@
     .gold-btn {
       border: none;
       border-radius: 10px;
-      padding: 11px 18px;
-      font-size: 14px;
+      padding: 10px 16px;
+      font-size: 13.5px;
       font-weight: 700;
       cursor: pointer;
       background: linear-gradient(180deg, #ffd159, #e59819);
@@ -198,7 +223,7 @@
     .ghost-btn {
       border: 1px solid rgba(255, 255, 255, 0.25);
       border-radius: 10px;
-      padding: 11px 16px;
+      padding: 10px 15px;
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
@@ -246,7 +271,7 @@
     </div>
   </div>
 
-  <div id="rotate-overlay">
+  <div id="rotate-overlay" class="modal-overlay">
     <div class="rotate-icon">&#128241;</div>
     <h2 style="margin:0 0 8px;color:#ffd159;font-size:21px;">Yatay Ekran Önerilir (16:9)</h2>
     <p style="margin:0;color:#b8c5de;max-width:34ch;font-size:14px;line-height:1.5;">
@@ -258,24 +283,61 @@
     </div>
   </div>
 
+  <div id="ios-fs-overlay" class="modal-overlay">
+    <div class="ios-card">
+      <h2 style="margin:0 0 6px;color:#ffd159;font-size:18px;">iPhone'da %100 Çubuksuz Tam Ekran</h2>
+      <p style="margin:0;color:#b8c5de;font-size:12.5px;line-height:1.45;">
+        Apple iOS tarayıcıları adres çubuğunu gizleyen tam ekran butonuna izin vermez; ancak 2 dokunuşla gerçek tam ekran uygulama gibi açabilirsin:
+      </p>
+      <div class="ios-steps">
+        1. Bu adresi <b>Safari</b>'de aç (aşağıdan linki kopyalayabilirsin).<br>
+        2. <b>Paylaş (&#8593;)</b> &rarr; <b>Ana Ekrana Ekle</b>'ye dokun.<br>
+        3. Ana ekrandaki <b>Chibi Frontier</b> ikonundan açtığında üst/yan tüm çubuklar <b>%100 kaybolur</b>!
+      </div>
+      <div class="cta-row">
+        <button class="gold-btn" id="btn-copy-url">Linki Kopyala</button>
+        <button class="ghost-btn" id="btn-close-ios">Oyuna Dön</button>
+      </div>
+    </div>
+  </div>
+
   <button id="fs-btn" title="Tam Ekran" aria-label="Tam Ekran">&#x26F6;</button>
   <div id="error-banner"></div>
 
-  <script src="Build/cf-alpha-9x4k.loader.js"></script>
+  <script src="Build/cf-alpha-9x4k.loader.js?v=2"></script>
   <script>
     (function () {
+      const shell = document.getElementById("game-shell");
       const canvas = document.getElementById("unity-canvas");
       const loaderOverlay = document.getElementById("loader-overlay");
       const progressFill = document.getElementById("progress-fill");
       const progressPct = document.getElementById("progress-pct");
       const progressStatus = document.getElementById("progress-status");
       const rotateOverlay = document.getElementById("rotate-overlay");
+      const iosFsOverlay = document.getElementById("ios-fs-overlay");
       const errorBanner = document.getElementById("error-banner");
       const fsBtn = document.getElementById("fs-btn");
 
-      const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
-                       (navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
+      const ua = navigator.userAgent || "";
+      const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      const isMobile = isIOS || /Android/i.test(ua) || (navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
+      const isStandalonePwa = window.navigator.standalone === true || window.matchMedia("(display-mode: fullscreen)").matches;
       let rotateDismissed = false;
+
+      // Hide fullscreen button when already running as true edge-to-edge iOS/Android PWA!
+      if (isStandalonePwa) fsBtn.style.display = "none";
+
+      // Lock #game-shell to exact live visualViewport (fixes iPhone landscape right-side black strip!)
+      function syncViewportSize() {
+        const vv = window.visualViewport;
+        const w = Math.ceil(vv ? vv.width : window.innerWidth);
+        const h = Math.ceil(vv ? vv.height : window.innerHeight);
+        shell.style.width = w + "px";
+        shell.style.height = h + "px";
+        shell.style.left = (vv ? vv.offsetLeft : 0) + "px";
+        shell.style.top = (vv ? vv.offsetTop : 0) + "px";
+        updateOrientationPrompt();
+      }
 
       function updateOrientationPrompt() {
         if (!isMobile || rotateDismissed) {
@@ -285,36 +347,62 @@
         const isPortrait = window.innerHeight > window.innerWidth * 1.05;
         rotateOverlay.classList.toggle("visible", isPortrait);
       }
-      window.addEventListener("resize", updateOrientationPrompt);
-      window.addEventListener("orientationchange", updateOrientationPrompt);
-      updateOrientationPrompt();
 
-      async function enterFullscreenLandscape() {
-        try {
-          const root = document.documentElement;
-          if (!document.fullscreenElement && root.requestFullscreen) {
-            await root.requestFullscreen();
-          } else if (root.webkitRequestFullscreen) {
-            root.webkitRequestFullscreen();
-          }
-          if (screen.orientation && screen.orientation.lock) {
-            await screen.orientation.lock("landscape").catch(function () {});
-          }
-        } catch (e) {}
-        rotateDismissed = true;
-        updateOrientationPrompt();
+      window.addEventListener("resize", syncViewportSize);
+      window.addEventListener("orientationchange", function () {
+        setTimeout(syncViewportSize, 80);
+        setTimeout(syncViewportSize, 320);
+      });
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", syncViewportSize);
+        window.visualViewport.addEventListener("scroll", syncViewportSize);
+      }
+      syncViewportSize();
+
+      async function enterFullscreenOrGuide() {
+        const root = document.documentElement;
+        const canNativeFs = !isIOS && (root.requestFullscreen || root.webkitRequestFullscreen);
+        if (canNativeFs) {
+          try {
+            if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+              if (root.requestFullscreen) await root.requestFullscreen();
+              else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+            } else {
+              if (document.exitFullscreen) await document.exitFullscreen();
+              else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+            }
+            if (screen.orientation && screen.orientation.lock) {
+              await screen.orientation.lock("landscape").catch(function () {});
+            }
+            rotateDismissed = true;
+            syncViewportSize();
+            return;
+          } catch (e) {}
+        }
+        // iOS iPhone Safari/Chrome: show 2-tap native PWA fullscreen guide!
+        iosFsOverlay.classList.add("visible");
       }
 
-      document.getElementById("btn-lock-land").addEventListener("click", enterFullscreenLandscape);
+      document.getElementById("btn-lock-land").addEventListener("click", function () {
+        rotateDismissed = true;
+        rotateOverlay.classList.remove("visible");
+        enterFullscreenOrGuide();
+      });
       document.getElementById("btn-dismiss-rotate").addEventListener("click", function () {
         rotateDismissed = true;
         updateOrientationPrompt();
       });
-      fsBtn.addEventListener("click", function () {
-        if (document.fullscreenElement) {
-          document.exitFullscreen().catch(function () {});
-        } else {
-          enterFullscreenLandscape();
+      fsBtn.addEventListener("click", enterFullscreenOrGuide);
+      document.getElementById("btn-close-ios").addEventListener("click", function () {
+        iosFsOverlay.classList.remove("visible");
+      });
+      document.getElementById("btn-copy-url").addEventListener("click", function () {
+        const btn = this;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(window.location.href).then(function () {
+            btn.textContent = "Kopyalandı!";
+            setTimeout(function () { btn.textContent = "Linki Kopyala"; }, 1800);
+          }).catch(function () {});
         }
       });
 
@@ -325,17 +413,19 @@
         }
       }
 
+      // Crisp native Retina resolution on both Mobile (up to 2.5x DPR) and PC (up to 2.5x DPR)!
+      const crispDpr = Math.min(window.devicePixelRatio || 2, 2.5);
+
       const config = {
-        dataUrl: "Build/cf-alpha-9x4k.data.unityweb",
-        frameworkUrl: "Build/cf-alpha-9x4k.framework.js.unityweb",
-        codeUrl: "Build/cf-alpha-9x4k.wasm.unityweb",
+        dataUrl: "Build/cf-alpha-9x4k.data.unityweb?v=2",
+        frameworkUrl: "Build/cf-alpha-9x4k.framework.js.unityweb?v=2",
+        codeUrl: "Build/cf-alpha-9x4k.wasm.unityweb?v=2",
         streamingAssetsUrl: "StreamingAssets",
         companyName: "Cousin Studios",
         productName: "Chibi Frontier Survival",
-        productVersion: "0.1.0",
+        productVersion: "0.2.0",
         showBanner: showBanner,
-        // Cap DPR on mobile so Retina 3x screens maintain buttery 60 FPS & low VRAM!
-        devicePixelRatio: isMobile ? Math.min(window.devicePixelRatio || 1, 1.45) : Math.min(window.devicePixelRatio || 1, 2.0),
+        devicePixelRatio: crispDpr,
         matchWebGLToCanvasSize: true
       };
 
@@ -348,7 +438,10 @@
         else progressStatus.textContent = "Köyün ve ordun hazırlanıyor...";
       }).then(function () {
         loaderOverlay.classList.add("hidden");
-        setTimeout(function () { loaderOverlay.style.display = "none"; }, 450);
+        setTimeout(function () {
+          loaderOverlay.style.display = "none";
+          syncViewportSize();
+        }, 400);
       }).catch(function (message) {
         progressStatus.textContent = "Yükleme hatası oluştu";
         showBanner(String(message), "error");
