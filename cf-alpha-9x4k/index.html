@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="theme-color" content="#141926">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Chibi Frontier Survival — Gizli Ön İzleme | Cousin Studios</title>
+  <style>
+    :root {
+      --bg: #111622;
+      --panel: #1b2234;
+      --gold: #f5b731;
+      --gold-dim: #b47f1b;
+      --cyan: #34d8e8;
+      --text: #f3f5fa;
+      --muted: #9aa7c2;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+      overscroll-behavior: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #game-shell {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 35%, #232d45 0%, #10141f 75%);
+    }
+    #unity-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: #10141f;
+      touch-action: none;
+    }
+    /* Royal Anthracite & Gold Loading Overlay */
+    #loader-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: radial-gradient(circle at 50% 32%, #24304d 0%, #111622 72%);
+      transition: opacity 0.4s ease;
+    }
+    #loader-overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .loader-card {
+      width: min(460px, 92vw);
+      background: rgba(24, 31, 49, 0.94);
+      border: 2px solid var(--gold);
+      border-radius: 18px;
+      padding: 28px 24px 24px;
+      box-shadow: 0 20px 55px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      text-align: center;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #151924;
+      background: linear-gradient(180deg, #ffd466, #eb9f1e);
+      margin-bottom: 12px;
+    }
+    .title {
+      margin: 0 0 6px;
+      font-size: clamp(22px, 4.5vw, 30px);
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      color: #fff;
+      text-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
+    }
+    .subtitle {
+      margin: 0 0 22px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .progress-track {
+      width: 100%;
+      height: 16px;
+      border-radius: 999px;
+      background: #0d111b;
+      border: 1px solid rgba(245, 183, 49, 0.45);
+      overflow: hidden;
+      padding: 2px;
+    }
+    .progress-fill {
+      width: 4%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #e58e1a, #ffd452, #34d8e8);
+      transition: width 0.18s ease-out;
+    }
+    .progress-meta {
+      margin-top: 10px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .controls-hint {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+      color: #b7c4de;
+      line-height: 1.5;
+    }
+    /* Discreet Fullscreen button (mid-left edge — completely clear of HUD & mobile attack buttons!) */
+    #fs-btn {
+      position: fixed;
+      left: max(8px, env(safe-area-inset-left));
+      top: 56%;
+      transform: translateY(-50%);
+      z-index: 20;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      border: 1.5px solid rgba(245, 183, 49, 0.55);
+      background: rgba(20, 25, 38, 0.65);
+      color: var(--gold);
+      font-size: 16px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(6px);
+      opacity: 0.72;
+      transition: opacity 0.2s, transform 0.15s;
+    }
+    #fs-btn:hover { opacity: 1; transform: translateY(-50%) scale(1.06); }
+    /* Mobile Portrait Rotate Nudge */
+    #rotate-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 28px;
+      text-align: center;
+      background: rgba(13, 17, 27, 0.94);
+      backdrop-filter: blur(8px);
+    }
+    #rotate-overlay.visible { display: flex; }
+    .rotate-icon {
+      font-size: 46px;
+      margin-bottom: 12px;
+      animation: tilt 1.8s ease-in-out infinite;
+    }
+    @keyframes tilt {
+      0%, 100% { transform: rotate(0deg); }
+      50% { transform: rotate(-90deg); }
+    }
+    .cta-row {
+      margin-top: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      justify-content: center;
+    }
+    .gold-btn {
+      border: none;
+      border-radius: 10px;
+      padding: 11px 18px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      background: linear-gradient(180deg, #ffd159, #e59819);
+      color: #161a24;
+    }
+    .ghost-btn {
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 10px;
+      padding: 11px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      background: transparent;
+      color: var(--muted);
+    }
+    #error-banner {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%);
+      z-index: 50;
+      max-width: min(480px, 92vw);
+      padding: 12px 18px;
+      border-radius: 12px;
+      border: 1.5px solid #ff5e57;
+      background: rgba(34, 15, 19, 0.96);
+      color: #ffd7d5;
+      font-size: 13px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-shell">
+    <canvas id="unity-canvas" tabindex="-1"></canvas>
+  </div>
+
+  <div id="loader-overlay">
+    <div class="loader-card">
+      <div class="badge">Cousin Studios • Gizli Web Testi</div>
+      <h1 class="title">CHIBI FRONTIER SURVIVAL</h1>
+      <p class="subtitle">Köy Kur • 30+ Askerlik Ordu Yönet • Açık Dünya Aksiyon RPG</p>
+      <div class="progress-track">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+      <div class="progress-meta">
+        <span id="progress-status">Sınır Kıtası indiriliyor...</span>
+        <span id="progress-pct">0%</span>
+      </div>
+      <div class="controls-hint">
+        <b>PC:</b> WASD hareket • Boşluk/J saldırı • 1-2-3 yetenek • Shift sıyrıl • M harita<br>
+        <b>Mobil:</b> Sol sanal joystick • Sağ saldırı &amp; yetenek butonları (16:9 yatay)
+      </div>
+    </div>
+  </div>
+
+  <div id="rotate-overlay">
+    <div class="rotate-icon">&#128241;</div>
+    <h2 style="margin:0 0 8px;color:#ffd159;font-size:21px;">Yatay Ekran Önerilir (16:9)</h2>
+    <p style="margin:0;color:#b8c5de;max-width:34ch;font-size:14px;line-height:1.5;">
+      Chibi Frontier Survival yatay ekran için tasarlandı. Telefonunu yan çevirerek tam görüş açısıyla oynayabilirsin.
+    </p>
+    <div class="cta-row">
+      <button class="gold-btn" id="btn-lock-land">Tam Ekran &amp; Yatay Aç</button>
+      <button class="ghost-btn" id="btn-dismiss-rotate">Şimdilik Devam Et</button>
+    </div>
+  </div>
+
+  <button id="fs-btn" title="Tam Ekran" aria-label="Tam Ekran">&#x26F6;</button>
+  <div id="error-banner"></div>
+
+  <script src="Build/cf-alpha-9x4k.loader.js"></script>
+  <script>
+    (function () {
+      const canvas = document.getElementById("unity-canvas");
+      const loaderOverlay = document.getElementById("loader-overlay");
+      const progressFill = document.getElementById("progress-fill");
+      const progressPct = document.getElementById("progress-pct");
+      const progressStatus = document.getElementById("progress-status");
+      const rotateOverlay = document.getElementById("rotate-overlay");
+      const errorBanner = document.getElementById("error-banner");
+      const fsBtn = document.getElementById("fs-btn");
+
+      const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+                       (navigator.maxTouchPoints > 1 && window.innerWidth < 1024);
+      let rotateDismissed = false;
+
+      function updateOrientationPrompt() {
+        if (!isMobile || rotateDismissed) {
+          rotateOverlay.classList.remove("visible");
+          return;
+        }
+        const isPortrait = window.innerHeight > window.innerWidth * 1.05;
+        rotateOverlay.classList.toggle("visible", isPortrait);
+      }
+      window.addEventListener("resize", updateOrientationPrompt);
+      window.addEventListener("orientationchange", updateOrientationPrompt);
+      updateOrientationPrompt();
+
+      async function enterFullscreenLandscape() {
+        try {
+          const root = document.documentElement;
+          if (!document.fullscreenElement && root.requestFullscreen) {
+            await root.requestFullscreen();
+          } else if (root.webkitRequestFullscreen) {
+            root.webkitRequestFullscreen();
+          }
+          if (screen.orientation && screen.orientation.lock) {
+            await screen.orientation.lock("landscape").catch(function () {});
+          }
+        } catch (e) {}
+        rotateDismissed = true;
+        updateOrientationPrompt();
+      }
+
+      document.getElementById("btn-lock-land").addEventListener("click", enterFullscreenLandscape);
+      document.getElementById("btn-dismiss-rotate").addEventListener("click", function () {
+        rotateDismissed = true;
+        updateOrientationPrompt();
+      });
+      fsBtn.addEventListener("click", function () {
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(function () {});
+        } else {
+          enterFullscreenLandscape();
+        }
+      });
+
+      function showBanner(msg, type) {
+        if (type === "error") {
+          errorBanner.textContent = "Hata: " + msg + " — Sayfayı yenilemeyi dene.";
+          errorBanner.style.display = "block";
+        }
+      }
+
+      const config = {
+        dataUrl: "Build/cf-alpha-9x4k.data.unityweb",
+        frameworkUrl: "Build/cf-alpha-9x4k.framework.js.unityweb",
+        codeUrl: "Build/cf-alpha-9x4k.wasm.unityweb",
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: "Cousin Studios",
+        productName: "Chibi Frontier Survival",
+        productVersion: "0.1.0",
+        showBanner: showBanner,
+        // Cap DPR on mobile so Retina 3x screens maintain buttery 60 FPS & low VRAM!
+        devicePixelRatio: isMobile ? Math.min(window.devicePixelRatio || 1, 1.45) : Math.min(window.devicePixelRatio || 1, 2.0),
+        matchWebGLToCanvasSize: true
+      };
+
+      createUnityInstance(canvas, config, function (progress) {
+        const pct = Math.min(100, Math.round(progress * 100));
+        progressFill.style.width = Math.max(4, pct) + "%";
+        progressPct.textContent = pct + "%";
+        if (pct < 35) progressStatus.textContent = "Oyun motoru indiriliyor...";
+        else if (pct < 85) progressStatus.textContent = "Sınır Kıtası & modeller yükleniyor...";
+        else progressStatus.textContent = "Köyün ve ordun hazırlanıyor...";
+      }).then(function () {
+        loaderOverlay.classList.add("hidden");
+        setTimeout(function () { loaderOverlay.style.display = "none"; }, 450);
+      }).catch(function (message) {
+        progressStatus.textContent = "Yükleme hatası oluştu";
+        showBanner(String(message), "error");
+      });
+    })();
+  </script>
+</body>
+</html>
