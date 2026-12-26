@@ -2,16 +2,17 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const {randomBytes} = require('node:crypto');
+const {randomBytes, generateKeyPairSync, publicEncrypt, createCipheriv, createHash, createHmac} = require('node:crypto');
 const {gzipSync} = require('node:zlib');
-const {createGateway} = require('./gateway.cjs');
+const {createGateway, loadRelease, playerId} = require('./gateway.cjs');
 
 async function fixture(t, enabled=true) {
   const origin = 'https://preview.test';
   let user = '1', calls = 0, live = false;
   const assets = [];
+  const identityKey = randomBytes(32), releaseKey = randomBytes(32);
   const server = createGateway({ origin, clientId:'test', clientSecret:enabled?'test':null,
-    users:new Set(['1','2']),key:randomBytes(32) }, async(url, opts) => {
+    users:new Set(['1','2']),identityKey,releaseKey }, async(url, opts) => {
       calls++;
       if (url === 'https://github.com/login/oauth/access_token') {
         assert.equal(opts.body.get('code_verifier').length,43);
@@ -21,7 +22,11 @@ async function fixture(t, enabled=true) {
       return Response.json({id:user});
     }, {
       online: () => live,
-      openAsset(name) { assets.push(name); return gzipSync('asset ' + name); },
+      openAsset(name, key) {
+        assert.ok(key === releaseKey);
+        assets.push(name);
+        return gzipSync('asset ' + name);
+      },
     });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
@@ -57,6 +62,82 @@ test('unconfigured instance remains closed',async t=>{
   assert.equal((await get('/healthz')).statusCode,200);
   assert.equal((await get('/login')).statusCode,503);
   assert.equal((await get('/play/')).statusCode,503);
+});
+
+// Synthetic releases use in-memory keys and never access deployment files.
+function fakeRelease({publicKey,privateKey},identityKey) {
+  const releaseKey = randomBytes(32);
+  const wrap = bytes => publicEncrypt({key:publicKey,oaepHash:'sha256'},bytes).toString('base64');
+  const env = {BUNDLE_KEY:identityKey.toString('base64'),
+    CHIBI_RELEASE_PRIVATE_KEY:privateKey.export({type:'pkcs8',format:'der'}).toString('base64')};
+  const content = new Map();
+  function encrypt(aad) {
+    const nonce = randomBytes(12);
+    const aes = createCipheriv('aes-256-gcm', releaseKey, nonce);
+    aes.setAAD(Buffer.from(aad));
+    const data = Buffer.concat([aes.update(gzipSync(Buffer.from('demo'))),aes.final()]);
+    return {nonce,tag:aes.getAuthTag(),data};
+  }
+  const entry = 'ChibiFrontierServer.x86_64';
+  const world = encrypt('ChibiFrontier/LinuxServer/Mono/v1/' + entry);
+  const meta = {version:1,entry,count:1,bytes:world.data.length,
+    tag:world.tag.toString('hex'),nonce:world.nonce.toString('hex'),
+    sha256:createHash('sha256').update(world.data).digest('hex'),
+    wrappedKey:wrap(releaseKey),sourceCommit:'b'.repeat(40)};
+  content.set('world/world-000.enc',world.data);
+  for (const name of ['index.html','manifest.json','Build/ui-web.data','Build/ui-web.wasm',
+    'Build/ui-web.framework.js','Build/ui-web.loader.js']) {
+    const {nonce,tag,data} = encrypt(name);
+    content.set('bundle/'+name+'.enc', Buffer.concat([nonce,tag,data]));
+  }
+  function* read(name) {
+    const data = name === 'world/manifest.json' ? Buffer.from(JSON.stringify(meta)) : content.get(name);
+    if (!data) throw new Error('Missing fixture');
+    for (let p=0;p<data.length;p+=11) yield data.subarray(p,p+11);
+  }
+  return {env,meta,releaseKey,wrap,content,load:()=>loadRelease(env,read)};
+}
+
+test('release key rotation preserves the original GitHub player ID and invalid packages fail closed', async () => {
+  const pair = generateKeyPairSync('rsa',{modulusLength:3072});
+  const identity = randomBytes(32);
+  const a = fakeRelease(pair,identity), b = fakeRelease(pair,identity);
+  const first = await a.load(), next = await b.load();
+  assert.ok(first.releaseKey.equals(a.releaseKey) && next.releaseKey.equals(b.releaseKey));
+  assert.ok(!first.releaseKey.equals(next.releaseKey));
+  assert.equal(first.sourceCommit,a.meta.sourceCommit);
+  const original = createHmac('sha256',identity).update('Chibi Frontier avatar v1/42').digest('hex');
+  assert.equal(playerId(first.identityKey,'42'),original);
+  assert.equal(playerId(next.identityKey,'42'),original);
+  const invalid = {message:'Release verification failed.'};
+  const rejectValues = async (obj,field,values) => {
+    const saved = obj[field];
+    for (const value of values) {
+      obj[field] = value;
+      await assert.rejects(a.load(),invalid);
+    }
+    obj[field] = saved;
+  };
+  await rejectValues(a.env,'CHIBI_RELEASE_PRIVATE_KEY',[undefined,'not-pkcs8','dGVzdA==']);
+  const wrongPair = generateKeyPairSync('rsa',{modulusLength:3072});
+  await rejectValues(a.env,'CHIBI_RELEASE_PRIVATE_KEY',[
+    wrongPair.privateKey.export({type:'pkcs8',format:'der'}).toString('base64')
+  ]);
+  await rejectValues(a.env,'BUNDLE_KEY',[undefined,'invalid',a.releaseKey.toString('base64')]);
+  await rejectValues(a.meta,'wrappedKey',[undefined,'',a.meta.wrappedKey+' ',a.wrap(randomBytes(31)),b.meta.wrappedKey]);
+  await rejectValues(a.meta,'sha256',['0'.repeat(64)]);
+  await rejectValues(a.meta,'tag',[b.meta.tag]);
+  const wrongSize = fakeRelease(generateKeyPairSync('rsa',{modulusLength:2048}),identity);
+  await assert.rejects(wrongSize.load(),invalid);
+  for (const [name, bytes] of a.content) {
+    bytes[bytes.length-1] ^= 1;
+    await assert.rejects(a.load(),invalid,name);
+    bytes[bytes.length-1] ^= 1;
+  }
+  a.content.set('bundle/index.html.enc',a.content.get('bundle/manifest.json.enc'));
+  await assert.rejects(a.load(),invalid);
+  a.content.delete('bundle/index.html.enc');
+  await assert.rejects(a.load(),invalid);
 });
 test('assets and socket require a verified user',async t=>{
   const {get}=await fixture(t);

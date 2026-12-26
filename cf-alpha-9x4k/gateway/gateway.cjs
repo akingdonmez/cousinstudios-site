@@ -6,6 +6,7 @@ const { randomBytes, createHash, createHmac, createDecipheriv } = require('node:
 const { gunzipSync } = require('node:zlib');
 const world = require('./world.cjs');
 const storage = require('./storage.cjs');
+const { prepareRelease } = require('./release-key.cjs');
 let saves;
 const online = () => Boolean(saves?.healthy() && world.isReady());
 
@@ -33,7 +34,7 @@ function readCookie(req, name) {
 function openAsset(name, key) {
   if (!files.has(name)) throw new Error('Unexpected asset');
   const data = fs.readFileSync(path.join(__dirname, 'bundle', name + '.enc'));
-  const decoder = createDecipheriv('aes-256-gcm', key, data.subarray(0,12));
+  const decoder = createDecipheriv('aes-256-gcm', key, data.subarray(0,12), { authTagLength: 16 });
   decoder.setAuthTag(data.subarray(12,28));
   decoder.setAAD(Buffer.from(name, 'utf8'));
   return Buffer.concat([decoder.update(data.subarray(28)), decoder.final()]);
@@ -104,14 +105,24 @@ function connectGame(req, socket, head, session) {
   upstream.end();
 }
 
+function loadRelease(env, read) {
+  return prepareRelease(env, files.keys(), read);
+}
+
+function playerId(identityKey, user) {
+  return createHmac('sha256', identityKey).update('Chibi Frontier avatar v1/' + user).digest('hex');
+}
+
 function createGateway(config, request = fetch, runtime = {}) {
   const isOnline = runtime.online ?? online;
   const readAsset = runtime.openAsset ?? openAsset;
-  const { origin, clientId, clientSecret, key, users } = config;
+  const { origin, clientId, clientSecret, identityKey, releaseKey, users } = config;
   const sessions = new Map();
   const signins = new Map();
   const callback = origin + '/github/callback';
-  const ready = !!(clientId && clientSecret && key?.length === 32 && users.size === 2);
+  const ready = !!(clientId && clientSecret && users.size === 2 &&
+    Buffer.isBuffer(identityKey) && identityKey.length === 32 &&
+    Buffer.isBuffer(releaseKey) && releaseKey.length === 32 && !releaseKey.equals(identityKey));
   const trustedHost = req => 'https://' + req.headers.host === origin;
   function revoke(id) {
     sessions.get(id)?.socket?.destroy();
@@ -185,7 +196,7 @@ function createGateway(config, request = fetch, runtime = {}) {
       if (!users.has(user)) return retryLogin(res, 'Bu hesap davetli değil. Davet aldığın GitHub hesabıyla giriş yap.');
       for (const [sessionId, old] of sessions) if (old.user === user) revoke(sessionId);
       const sessionId = token();
-      const player = createHmac('sha256',key).update('Chibi Frontier avatar v1/' + user).digest('hex');
+      const player = playerId(identityKey, user);
       sessions.set(sessionId, {user, player, until: Date.now() + sessionSeconds * 1000});
       return redirect(res, gamePath, [cookie(flowName, '', 0), cookie(cookieName, sessionId, sessionSeconds)]);
     }
@@ -207,7 +218,7 @@ function createGateway(config, request = fetch, runtime = {}) {
       res.writeHead(503, { 'Retry-After': '3' });
       return res.end();
     }
-    let data = readAsset(name, key);
+    let data = readAsset(name, releaseKey);
     const headers = { 'Content-Type': files.get(name), Vary: 'Accept-Encoding' };
     if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) headers['Content-Encoding'] = 'gzip';
     else data = gunzipSync(data);
@@ -234,13 +245,16 @@ function createGateway(config, request = fetch, runtime = {}) {
   return server;
 }
 
-if (require.main === module) {
+async function main() {
   const env = process.env;
   const origin = env.RENDER_EXTERNAL_URL;
   if (!/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(origin || '')) throw Error('Missing preview origin');
   const users = new Set((env.PLAYER_IDS || '').split(',').filter(s => /^[1-9][0-9]+$/.test(s)));
-  const key = Buffer.from(env.BUNDLE_KEY || '', 'base64');
-  const server = createGateway({ origin, clientId: env.GH_CLIENT_ID, clientSecret: env.GH_CLIENT_SECRET, users, key });
+  if (!env.DATABASE_URL) throw Error('Storage missing');
+  const { identityKey, releaseKey, sourceCommit } = await loadRelease(env);
+  if (sourceCommit) console.log('Release source commit ' + sourceCommit);
+  const server = createGateway({ origin, clientId: env.GH_CLIENT_ID, clientSecret: env.GH_CLIENT_SECRET,
+    users, identityKey, releaseKey });
   server.listen(Number(env.PORT) || 10000, '0.0.0.0');
   let stopping = false;
   async function shutdown(code) {
@@ -255,16 +269,18 @@ if (require.main === module) {
     }
   }
   async function boot() {
-    if (key.length !== 32 || !fs.existsSync(path.join(__dirname, 'world'))) return;
-    if (!env.DATABASE_URL) throw Error('Storage missing');
     saves = await storage.open(world.profileHome, env.DATABASE_URL);
     if (stopping) return;
     console.log('Save storage ready.');
-    if (!await world.start(key)) throw Error('No server');
+    if (!await world.start(releaseKey)) throw Error('No server');
     console.log('Private world ready.');
     setInterval(() => { if (!online()) void shutdown(1); }, 3000).unref();
   }
   boot().catch(() => { console.error('Private world unavailable.'); void shutdown(1); });
   process.on('SIGTERM', () => void shutdown(0));
 }
-module.exports = { createGateway, openAsset };
+if (require.main === module) main().catch(() => {
+  console.error('Gateway configuration or release invalid.');
+  process.exitCode = 1;
+});
+module.exports = { createGateway, openAsset, loadRelease, playerId };

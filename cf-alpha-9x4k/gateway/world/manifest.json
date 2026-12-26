@@ -2,8 +2,10 @@
   "version": 1,
   "entry": "ChibiFrontierServer.x86_64",
   "count": 1,
-  "bytes": 39219200,
-  "sha256": "feaca2198f6f199e46bf287b8137d88b9677ac0e25fe178ddc1ee956320b3507",
-  "nonce": "a707e340f4136fbe1f626fd4",
-  "tag": "8354c734dd9020e71ac0acf5b276d792"
+  "bytes": 39229440,
+  "wrappedKey": "jCSZ4beE1M2fsTvoZeyX6FsUC+NxTYXD4UP/6aKn6i55ddg4qfMTFfjEeRlNQWlm9ZRFZ30QVSQh5am5LRZnh5t+ivmy9GgTyjZkbJgVCM6vh7sj6vDCq/AOjenS4DFNgI0Vmitiss/Tey7e3GlMu4r6K5NL6Iy9fNaQo/Qc2ns3lNec2CAQtTlqs+Iw9X0M+5H+hlM1HDhiOobzNA9uDSGL6MxtOl5Kn8oyRyoWhkuzvTmZrDK5ih+EMCRxb2bG/A5M0qGIJmjkqLDMcG8O0BiMtjPceUiLP+H1RfCvDZMUqHdcUERFxU1+nlG0yx8U253LRFpuGeMEBdMM/PjLQRnPJsmJwllLFsSFRRsI/PgR/S7SRfyULqsvcvalTRZQUA5TfROOXywaBOpFMoP8Wjo5+Q+NtCVIOdpxPJ5/h3L9lmJvA4viwCEj7aWcNO2u4Y51kgs4GO6EJhRo7GAwXzOfxiNwbL1x8E1MukUKdU08e7+ws4KFX3p3Iy8qyhYB",
+  "sourceCommit": "242984c2dcaf537fc2bf04671b6aaeb2fde7fbaf",
+  "sha256": "d3ae8a3474029700598ce35232d8e01fe98a60b247e51cd7dea35b25cb9f6880",
+  "nonce": "cefebfdfbaf88f1219165a60",
+  "tag": "84b2a41380ee3828e27f330c767a59d0"
 }
