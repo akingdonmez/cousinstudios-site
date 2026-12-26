@@ -3,7 +3,7 @@
   "entry": "ChibiFrontierServer.x86_64",
   "count": 1,
   "bytes": 39219200,
-  "sha256": "85e66a892332dfc2a699aae0cd30465ee6aa4621675a0c289dfb157c448c0b9d",
-  "nonce": "1a78f31aba84b5161471948f",
-  "tag": "76d1e82a4d57a308744864c9935ce39a"
+  "sha256": "feaca2198f6f199e46bf287b8137d88b9677ac0e25fe178ddc1ee956320b3507",
+  "nonce": "a707e340f4136fbe1f626fd4",
+  "tag": "8354c734dd9020e71ac0acf5b276d792"
 }
