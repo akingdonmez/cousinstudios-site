@@ -1,0 +1,241 @@
+'use strict';
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomBytes, createHash, createHmac, createDecipheriv } = require('node:crypto');
+const { gunzipSync } = require('node:zlib');
+const world = require('./world.cjs');
+const storage = require('./storage.cjs');
+let saves;
+const online = () => Boolean(saves?.healthy() && world.isReady());
+
+const files = new Map([
+  ['index.html', 'text/html; charset=utf-8'],
+  ['manifest.json', 'application/manifest+json'],
+  ['Build/ui-web.data', 'application/octet-stream'],
+  ['Build/ui-web.wasm', 'application/wasm'],
+  ['Build/ui-web.framework.js', 'text/javascript; charset=utf-8'],
+  ['Build/ui-web.loader.js', 'text/javascript; charset=utf-8']
+]);
+const token = () => randomBytes(32).toString('base64url');
+const sessionSeconds = 8 * 60 * 60;
+const cookieName = '__Host-Frontier';
+const flowName = '__Host-FrontierFlow';
+function cookie(name, value, seconds) {
+  return name + '=' + value + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=' + seconds;
+}
+function readCookie(req, name) {
+  return (req.headers.cookie || '').split(/;\s*/).find(part => part.startsWith(name + '='))?.slice(name.length + 1);
+}
+function openAsset(name, key) {
+  if (!files.has(name)) throw new Error('Unexpected asset');
+  const data = fs.readFileSync(path.join(__dirname, 'bundle', name + '.enc'));
+  const decoder = createDecipheriv('aes-256-gcm', key, data.subarray(0,12));
+  decoder.setAuthTag(data.subarray(12,28));
+  decoder.setAAD(Buffer.from(name, 'utf8'));
+  return Buffer.concat([decoder.update(data.subarray(28)), decoder.final()]);
+}
+function page(res, status, message, button = '') {
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end('<!DOCTYPE html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Chibi Frontier Survival</title>' +
+    '<style>body{background:#0e1d30;color:#fff7e4;font:18px/1.5 system-ui,sans-serif;margin:0;min-height:100svh;display:grid;place-items:center}main{max-width:26em;padding:28px;text-align:center}h1{font:700 32px Georgia}p{color:#cddaea}a,button{display:inline-block;border:none;background:#ffce72;border-radius:10px;color:#102135;padding:.75em 1.4em;font:inherit;text-decoration:none;font-weight:700;cursor:pointer}</style>' +
+    '<main><h1>Chibi Frontier Survival</h1><p>' + message + '</p>' + button + '</main></html>');
+}
+function redirect(res, target, cookies) {
+  res.writeHead(303, { Location: target, 'Set-Cookie': cookies });
+  res.end();
+}
+function fail(socket, status = '403 Forbidden') {
+  socket.end('HTTP/1.1 ' + status + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+}
+
+// Mirror accepts browser WebSockets at /. Only the fixed in-container address is reachable.
+// No browser cookie, HTTP forwarding header, user-provided URL or arbitrary subprotocol
+// is sent to the native server.
+function connectGame(req, socket, head, session) {
+  const wsKey = req.headers['sec-websocket-key'];
+  if (req.headers.upgrade?.toLowerCase() !== 'websocket' || req.headers['sec-websocket-version'] !== '13' ||
+      !/^[a-zA-Z0-9+/]{22}==$/.test(wsKey || '') || session.socket) return fail(socket);
+  session.socket = socket;
+  const upstream = http.request({
+    host: '127.0.0.1', port: world.port, path: '/', method: 'GET', agent: false,
+    headers: { 'X-Chibi-Player': session.player, Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': wsKey }
+  });
+  let peer;
+  const close = () => {
+    if (session.socket === socket) session.socket = undefined;
+    socket.destroy();
+    if (peer) peer.destroy();
+    upstream.destroy();
+  };
+  socket.on('error', close).on('close', close);
+  upstream.setTimeout(6000, close).once('error', close).once('response', close);
+  upstream.once('upgrade', (reply, stream, extra) => {
+    peer = stream;
+    const accept = reply.headers['sec-websocket-accept'];
+    if (reply.statusCode !== 101 || !/^[a-zA-Z0-9+/]{27}=$/.test(accept || '') || socket.destroyed) return close();
+    stream.setTimeout(0);
+    stream.on('error', close).on('close', close);
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    if (extra.length) socket.write(extra);
+    if (head.length) stream.write(head);
+    socket.pipe(stream).pipe(socket);
+  });
+  upstream.end();
+}
+
+function createGateway(config, request = fetch) {
+  const { origin, clientId, clientSecret, key, users } = config;
+  const sessions = new Map();
+  const signins = new Map();
+  const callback = origin + '/github/callback';
+  const ready = !!(clientId && clientSecret && key?.length === 32 && users.size === 2);
+  const trustedHost = req => 'https://' + req.headers.host === origin;
+  function revoke(id) {
+    sessions.get(id)?.socket?.destroy();
+    sessions.delete(id);
+  }
+  function authenticated(req) {
+    const id = readCookie(req, cookieName);
+    const found = sessions.get(id);
+    if (!found || found.until <= Date.now() || !users.has(found.user)) return null;
+    return found;
+  }
+  function prune() {
+    for (const [id, flow] of signins) if (flow.until <= Date.now()) signins.delete(id);
+    for (const [id, session] of sessions) if (session.until <= Date.now()) revoke(id);
+  }
+  const cleanup = setInterval(prune, 30000);
+  cleanup.unref();
+
+  async function handle(req, res) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Robots-Tag','noindex, nofollow, noarchive');
+    res.setHeader('X-Frame-Options','DENY');
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy','same-origin');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self' " + origin.replace('https:', 'wss:') + " blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
+    if (req.url === '/healthz') { res.writeHead(200); return res.end('ok'); }
+    if (!trustedHost(req) || !req.url.startsWith('/') || req.url.startsWith('//')) {
+      res.writeHead(400); return res.end();
+    }
+    const url = new URL(req.url, origin);
+    if (req.method === 'POST' && req.headers.origin === origin && url.pathname === '/logout') {
+      revoke(readCookie(req, cookieName));
+      return redirect(res, '/', [cookie(cookieName, '', 0)]);
+    }
+    if (!['GET','HEAD'].includes(req.method)) { res.writeHead(405); return res.end(); }
+    if (!ready) return page(res, 503, 'Özel giriş hazırlanıyor. Oyun henüz açılmadı.');
+    if (url.pathname === '/login') {
+      prune();
+      if (signins.size >= 256) return page(res, 429, 'Biraz sonra tekrar dene.');
+      const state = token(), verifier = token(), flowId = token();
+      signins.set(flowId, { state, verifier, until: Date.now() + 600000 });
+      const query = new URLSearchParams({ client_id: clientId, redirect_uri: callback, state, allow_signup: 'false',
+        code_challenge_method:'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url') });
+      return redirect(res, 'https://github.com/login/oauth/authorize?' + query, [cookie(flowName, flowId, 600)]);
+    }
+    if (url.pathname === '/github/callback') {
+      const id = readCookie(req, flowName);
+      const flow = signins.get(id);
+      signins.delete(id);
+      res.setHeader('Set-Cookie', cookie(flowName, '', 0));
+      const code = url.searchParams.get('code');
+      if (!code || !flow || flow.until <= Date.now() || flow.state !== url.searchParams.get('state')) {
+        return page(res, 403, 'Giriş tamamlanamadı.', '<a href="/">Yeniden dene</a>');
+      }
+      const exchange = await request('https://github.com/login/oauth/access_token', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
+        headers: { Accept: 'application/json' },
+        body: new URLSearchParams({client_id: clientId, client_secret: clientSecret, redirect_uri: callback,
+          code, code_verifier: flow.verifier})
+      });
+      const access = exchange.ok && (await exchange.json()).access_token;
+      if (!access) return page(res, 403, 'GitHub oturumu doğrulanamadı.', '<a href="/">Yeniden dene</a>');
+      const me = await request('https://api.github.com/user', {
+        redirect: 'error', signal: AbortSignal.timeout(12000),
+        headers: { 'User-Agent':'Chibi-Preview', Accept:'application/vnd.github+json', Authorization:'Bearer ' + access }
+      });
+      const user = me.ok && String((await me.json()).id);
+      if (!users.has(user)) return page(res, 403, 'Bu hesap özel önizlemeye katılamıyor.', '<a href="/">Geri dön</a>');
+      for (const [sessionId, old] of sessions) if (old.user === user) revoke(sessionId);
+      const sessionId = token();
+      const player = createHmac('sha256',key).update('Chibi Frontier avatar v1/' + user).digest('hex');
+      sessions.set(sessionId, {user, player, until: Date.now() + sessionSeconds * 1000});
+      return redirect(res, '/', [cookie(flowName, '', 0), cookie(cookieName, sessionId, sessionSeconds)]);
+    }
+    const session = authenticated(req);
+    if (url.pathname === '/') {
+      if (!session) return page(res, 200, 'Yalnızca davetli oyuncular katılabilir.', '<a href="/login">GitHub ile giriş yap</a>');
+      const live = online();
+      return page(res, 200, live ? 'Özel dünya hazır.' :
+        'Ortak dünya şu an kapalı. Tek oyunculu önizlemeyi açabilirsin.',
+        '<a href="' + (live ? '/play/online/' : '/play/') + '">Oyunu aç</a><form method="post" action="/logout" style="margin-top:2rem"><button style="background:transparent;color:white">Çıkış yap</button></form>');
+    }
+    if (!session) {res.writeHead(403); return res.end();}
+    if (url.pathname.startsWith('/play/online/') && !online()) return page(res, 503, 'Sunucu açılıyor.', '<a href="/">Tekrar dene</a>');
+    const match = /^\/play\/(?:online\/)?(.*)$/.exec(url.pathname);
+    const name = match && (match[1] || 'index.html');
+    if (!files.has(name)) {res.writeHead(404); return res.end();}
+    let data = openAsset(name, key);
+    const headers = { 'Content-Type': files.get(name), Vary: 'Accept-Encoding' };
+    if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) headers['Content-Encoding'] = 'gzip';
+    else data = gunzipSync(data);
+    headers['Content-Length'] = data.length;
+    res.writeHead(200, headers);
+    res.end(req.method === 'HEAD' ? undefined : data);
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req,res).catch(() => {
+      if (res.headersSent) return res.destroy();
+      page(res, 502, 'Bağlantı kurulamadı.', '<a href="/">Tekrar dene</a>');
+    });
+  });
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy());
+    const session = authenticated(req);
+    if (!ready || !session || req.method !== 'GET' || !trustedHost(req) || req.url !== '/' || req.headers.origin !== origin)
+      return fail(socket);
+    if (!online()) return fail(socket, '503 Service Unavailable');
+    connectGame(req, socket, head, session);
+  });
+  server.on('close', () => clearInterval(cleanup));
+  return server;
+}
+
+if (require.main === module) {
+  const env = process.env;
+  const origin = env.RENDER_EXTERNAL_URL;
+  if (!/^https:\/\/[a-z0-9-]+\.onrender\.com$/.test(origin || '')) throw Error('Missing preview origin');
+  const users = new Set((env.PLAYER_IDS || '').split(',').filter(s => /^[1-9][0-9]+$/.test(s)));
+  const key = Buffer.from(env.BUNDLE_KEY || '', 'base64');
+  const server = createGateway({ origin, clientId: env.GH_CLIENT_ID, clientSecret: env.GH_CLIENT_SECRET, users, key });
+  server.listen(Number(env.PORT) || 10000, '0.0.0.0');
+  let stopping = false;
+  async function shutdown(code) {
+    if (stopping) return;
+    stopping = true;
+    server.close();
+    try { await world.stop(); }
+    finally {
+      try { if (saves) await saves.stop(); }
+      catch { console.error('Could not flush game saves.'); code = 1; }
+      process.exit(code);
+    }
+  }
+  async function boot() {
+    if (key.length !== 32 || !fs.existsSync(path.join(__dirname, 'world'))) return;
+    if (!env.DATABASE_URL) throw Error('Storage missing');
+    saves = await storage.open(world.profileHome, env.DATABASE_URL);
+    if (stopping) return;
+    console.log('Save storage ready.');
+    if (!await world.start(key)) throw Error('No server');
+    console.log('Private world ready.');
+    setInterval(() => { if (!online()) void shutdown(1); }, 3000).unref();
+  }
+  boot().catch(() => { console.error('Private world unavailable.'); void shutdown(1); });
+  process.on('SIGTERM', () => void shutdown(0));
+}
+module.exports = { createGateway, openAsset };

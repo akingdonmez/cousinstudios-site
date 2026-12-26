@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: chibi-frontier-duo
+    runtime: node
+    plan: free
+    region: frankfurt
+    rootDir: cf-alpha-9x4k/gateway
+    branch: main
+    buildCommand: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+    startCommand: node gateway.cjs
+    healthCheckPath: /healthz
+    autoDeployTrigger: 'off'
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: chibi-frontier-saves
+          property: connectionString
+databases:
+  - name: chibi-frontier-saves
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: '17'
+    ipAllowList: []
