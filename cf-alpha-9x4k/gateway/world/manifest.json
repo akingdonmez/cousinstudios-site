@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "entry": "ChibiFrontierServer.x86_64",
+  "count": 1,
+  "bytes": 39219200,
+  "sha256": "904317cfff579e6197ba263d899fb04d2d9dc6ddf509110387de0efd0a19a99e",
+  "nonce": "91e0758ef845dfb4abf312d8",
+  "tag": "9365b0905137455282092d298d687caf"
+}
