@@ -195,10 +195,11 @@ test('rejects corrupt rows, unsafe names and oversize data before any restore', 
 
 test('never traverses a linked realm for capture or restore', async t => {
   const src = await location(t), other = await location(t), db = {};
-  const linked = path.join(src.root, scope);
+  // scope ends in "/" for file names. POSIX symlink destinations must not.
+  const linked = path.dirname(path.join(src.root, player));
   await fs.mkdir(path.dirname(linked), { recursive: true });
   await other.write(player, '{}');
-  await fs.symlink(path.join(other.root, scope), linked, process.platform === 'win32' ? 'junction' : 'dir');
+  await fs.symlink(path.dirname(path.join(other.root, player)), linked, process.platform === 'win32' ? 'junction' : 'dir');
   const first = await open(src.home, url, session(db));
   await first.stop();
   assert.equal(db.row, undefined);
