@@ -49,6 +49,9 @@ function redirect(res, target, cookies = []) {
   res.writeHead(303, { Location: target });
   res.end();
 }
+function retryLogin(res, message) {
+  return page(res, 403, message, '<a href="/login">Başka hesap seç</a>');
+}
 function signedPage(res, message, button) {
   // no-referrer can turn a form POST's Origin into "null". Keep the strict
   // logout check and allow referrers only on the same origin for these pages.
@@ -151,7 +154,8 @@ function createGateway(config, request = fetch, runtime = {}) {
       if (signins.size >= 256) return page(res, 429, 'Biraz sonra tekrar dene.');
       const state = token(), verifier = token(), flowId = token();
       signins.set(flowId, { state, verifier, until: Date.now() + 600000 });
-      const query = new URLSearchParams({ client_id: clientId, redirect_uri: callback, state, allow_signup: 'false',
+      // GitHub's session survives a Chibi logout or a rejected account.
+      const query = new URLSearchParams({ client_id: clientId, redirect_uri: callback, state, allow_signup: 'false', prompt: 'select_account',
         code_challenge_method:'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url') });
       return redirect(res, 'https://github.com/login/oauth/authorize?' + query, [cookie(flowName, flowId, 600)]);
     }
@@ -162,7 +166,7 @@ function createGateway(config, request = fetch, runtime = {}) {
       res.setHeader('Set-Cookie', cookie(flowName, '', 0));
       const code = url.searchParams.get('code');
       if (!code || !flow || flow.until <= Date.now() || flow.state !== url.searchParams.get('state')) {
-        return page(res, 403, 'Giriş tamamlanamadı.', '<a href="/">Yeniden dene</a>');
+        return retryLogin(res, 'Giriş tamamlanamadı. GitHub hesabını tekrar seç.');
       }
       const exchange = await request('https://github.com/login/oauth/access_token', {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
@@ -171,13 +175,14 @@ function createGateway(config, request = fetch, runtime = {}) {
           code, code_verifier: flow.verifier})
       });
       const access = exchange.ok && (await exchange.json()).access_token;
-      if (!access) return page(res, 403, 'GitHub oturumu doğrulanamadı.', '<a href="/">Yeniden dene</a>');
+      if (!access) return retryLogin(res, 'GitHub oturumu doğrulanamadı.');
       const me = await request('https://api.github.com/user', {
         redirect: 'error', signal: AbortSignal.timeout(12000),
         headers: { 'User-Agent':'Chibi-Preview', Accept:'application/vnd.github+json', Authorization:'Bearer ' + access }
       });
-      const user = me.ok && String((await me.json()).id);
-      if (!users.has(user)) return page(res, 403, 'Bu hesap özel önizlemeye katılamıyor.', '<a href="/">Geri dön</a>');
+      if (!me.ok) return retryLogin(res, 'GitHub hesabı doğrulanamadı.');
+      const user = String((await me.json()).id);
+      if (!users.has(user)) return retryLogin(res, 'Bu hesap davetli değil. Davet aldığın GitHub hesabıyla giriş yap.');
       for (const [sessionId, old] of sessions) if (old.user === user) revoke(sessionId);
       const sessionId = token();
       const player = createHmac('sha256',key).update('Chibi Frontier avatar v1/' + user).digest('hex');

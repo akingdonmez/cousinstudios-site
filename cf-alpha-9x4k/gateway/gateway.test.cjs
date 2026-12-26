@@ -38,10 +38,14 @@ async function fixture(t, enabled=true) {
       req.end();
     });
   }
-  async function start(){
-    const login=await get('/login');
+  async function start(path='/login'){
+    const login=await get(path);
+    assert.equal(login.statusCode,303);
     const redirect = new URL(login.headers.location);
     assert.equal(redirect.origin,'https://github.com');
+    assert.equal(redirect.pathname,'/login/oauth/authorize');
+    assert.equal(redirect.searchParams.get('prompt'),'select_account');
+    assert.equal(redirect.searchParams.get('allow_signup'),'false');
     assert.equal(redirect.searchParams.get('code_challenge_method'),'S256');
     assert.equal(redirect.searchParams.get('scope'),null);
     return [ '/github/callback?code=test&state='+redirect.searchParams.get('state'), login.headers['set-cookie'][0].split(';')[0]];
@@ -115,6 +119,38 @@ test('state belongs to one browser, expires on use and cannot be replayed',async
   const [path,cookie]=await f.start();
   assert.equal((await f.get(path)).statusCode,403);
   assert.equal((await f.get(path+'z',cookie)).statusCode,403);
+  assert.equal((await f.get(path,cookie)).statusCode,403);
+  assert.equal(f.calls(),0);
+});
+test('a rejected player can immediately choose a different GitHub account and join',async t=>{
+  const f=await fixture(t);
+  f.setUser('3');
+  const [firstPath,firstCookie]=await f.start();
+  const denied=await f.get(firstPath,firstCookie);
+  assert.equal(denied.statusCode,403);
+  assert.match(denied.body,/Bu hesap davetli değil/);
+  assert.equal(denied.headers['set-cookie'].length,1);
+  assert.match(denied.headers['set-cookie'][0],/^__Host-FrontierFlow=;.*Max-Age=0/);
+  const retry=denied.body.match(/<a href="([^"]+)">Başka hesap seç<\/a>/);
+  assert.equal(retry?.[1],'/login');
+  const [secondPath,secondCookie]=await f.start(retry[1]);
+  assert.notEqual(secondCookie,firstCookie);
+  assert.notEqual(secondPath,firstPath);
+  assert.equal((await f.get(firstPath,firstCookie)).statusCode,403);
+  f.setUser('2');
+  const joined=await f.get(secondPath,secondCookie);
+  assert.equal(joined.statusCode,303);
+  assert.equal(joined.headers.location,'/play/online/');
+  f.setLive(true);
+  const session=joined.headers['set-cookie'][1].split(';')[0];
+  assert.equal((await f.get(joined.headers.location,session)).statusCode,200);
+});
+test('cancelling the GitHub picker offers a new sign-in without using the old flow',async t=>{
+  const f=await fixture(t);
+  const [path,cookie]=await f.start();
+  const cancelled=await f.get(path.replace('code=test','error=access_denied'),cookie);
+  assert.equal(cancelled.statusCode,403);
+  assert.match(cancelled.body,/href="\/login">Başka hesap seç/);
   assert.equal((await f.get(path,cookie)).statusCode,403);
   assert.equal(f.calls(),0);
 });
