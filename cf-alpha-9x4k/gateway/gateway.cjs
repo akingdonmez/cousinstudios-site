@@ -21,6 +21,9 @@ const token = () => randomBytes(32).toString('base64url');
 const sessionSeconds = 8 * 60 * 60;
 const cookieName = '__Host-Frontier';
 const flowName = '__Host-FrontierFlow';
+const gamePath = '/play/online/';
+const entryPaths = new Set(['/play', '/play/', '/play/index.html', '/play/online', gamePath, gamePath + 'index.html']);
+const signOut = '<form method="post" action="/logout" style="margin-top:2rem"><button style="background:transparent;color:white">Çıkış yap</button></form>';
 function cookie(name, value, seconds) {
   return name + '=' + value + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=' + seconds;
 }
@@ -41,9 +44,17 @@ function page(res, status, message, button = '') {
     '<style>body{background:#0e1d30;color:#fff7e4;font:18px/1.5 system-ui,sans-serif;margin:0;min-height:100svh;display:grid;place-items:center}main{max-width:26em;padding:28px;text-align:center}h1{font:700 32px Georgia}p{color:#cddaea}a,button{display:inline-block;border:none;background:#ffce72;border-radius:10px;color:#102135;padding:.75em 1.4em;font:inherit;text-decoration:none;font-weight:700;cursor:pointer}</style>' +
     '<main><h1>Chibi Frontier Survival</h1><p>' + message + '</p>' + button + '</main></html>');
 }
-function redirect(res, target, cookies) {
-  res.writeHead(303, { Location: target, 'Set-Cookie': cookies });
+function redirect(res, target, cookies = []) {
+  if (cookies.length) res.setHeader('Set-Cookie', cookies);
+  res.writeHead(303, { Location: target });
   res.end();
+}
+function waiting(res) {
+  // Health checks must pass before the previous instance releases its database lock.
+  // Only the canonical WebGL path selects the shared save on the client.
+  res.setHeader('Refresh', '3; url=' + gamePath);
+  return page(res, 200, 'Ortak dünya açılıyor. Kayıtlar hazır olduğunda oyun otomatik başlayacak.',
+    '<a href="' + gamePath + '">Tekrar dene</a>' + signOut);
 }
 function fail(socket, status = '403 Forbidden') {
   socket.end('HTTP/1.1 ' + status + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
@@ -84,7 +95,9 @@ function connectGame(req, socket, head, session) {
   upstream.end();
 }
 
-function createGateway(config, request = fetch) {
+function createGateway(config, request = fetch, runtime = {}) {
+  const isOnline = runtime.online ?? online;
+  const readAsset = runtime.openAsset ?? openAsset;
   const { origin, clientId, clientSecret, key, users } = config;
   const sessions = new Map();
   const signins = new Map();
@@ -163,22 +176,27 @@ function createGateway(config, request = fetch) {
       const sessionId = token();
       const player = createHmac('sha256',key).update('Chibi Frontier avatar v1/' + user).digest('hex');
       sessions.set(sessionId, {user, player, until: Date.now() + sessionSeconds * 1000});
-      return redirect(res, '/', [cookie(flowName, '', 0), cookie(cookieName, sessionId, sessionSeconds)]);
+      return redirect(res, gamePath, [cookie(flowName, '', 0), cookie(cookieName, sessionId, sessionSeconds)]);
     }
     const session = authenticated(req);
     if (url.pathname === '/') {
       if (!session) return page(res, 200, 'Yalnızca davetli oyuncular katılabilir.', '<a href="/login">GitHub ile giriş yap</a>');
-      const live = online();
-      return page(res, 200, live ? 'Özel dünya hazır.' :
-        'Ortak dünya şu an kapalı. Tek oyunculu önizlemeyi açabilirsin.',
-        '<a href="' + (live ? '/play/online/' : '/play/') + '">Oyunu aç</a><form method="post" action="/logout" style="margin-top:2rem"><button style="background:transparent;color:white">Çıkış yap</button></form>');
+      if (!isOnline()) return waiting(res);
+      return page(res, 200, 'Ortak dünya hazır.', '<a href="' + gamePath + '">Oyunu aç</a>' + signOut);
     }
+    const entry = entryPaths.has(url.pathname);
+    // A deploy invalidates in-memory browser sessions. Give navigations a way to sign in again.
+    if (!session && entry && req.headers.accept?.includes('text/html')) return redirect(res, '/');
     if (!session) {res.writeHead(403); return res.end();}
-    if (url.pathname.startsWith('/play/online/') && !online()) return page(res, 503, 'Sunucu açılıyor.', '<a href="/">Tekrar dene</a>');
-    const match = /^\/play\/(?:online\/)?(.*)$/.exec(url.pathname);
-    const name = match && (match[1] || 'index.html');
+    if (entry && url.pathname !== gamePath) return redirect(res, gamePath);
+    const name = entry ? 'index.html' : url.pathname.startsWith(gamePath) && url.pathname.slice(gamePath.length);
     if (!files.has(name)) {res.writeHead(404); return res.end();}
-    let data = openAsset(name, key);
+    if (!isOnline()) {
+      if (entry) return waiting(res);
+      res.writeHead(503, { 'Retry-After': '3' });
+      return res.end();
+    }
+    let data = readAsset(name, key);
     const headers = { 'Content-Type': files.get(name), Vary: 'Accept-Encoding' };
     if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) headers['Content-Encoding'] = 'gzip';
     else data = gunzipSync(data);
@@ -198,7 +216,7 @@ function createGateway(config, request = fetch) {
     const session = authenticated(req);
     if (!ready || !session || req.method !== 'GET' || !trustedHost(req) || req.url !== '/' || req.headers.origin !== origin)
       return fail(socket);
-    if (!online()) return fail(socket, '503 Service Unavailable');
+    if (!isOnline()) return fail(socket, '503 Service Unavailable');
     connectGame(req, socket, head, session);
   });
   server.on('close', () => clearInterval(cleanup));

@@ -148,6 +148,8 @@ async function open(profileHome, connectionString, runtime = {}) {
   let client, timer, busy, stopping, closing, digest;
   let names = new Set();
   let failed = false, verifiedAt = 0;
+  let reportedSave = false;
+  const includesProfile = () => Array.from(names).some(name => /\/player-[0-9a-f]{32}\.json$/.test(name));
 
   function close() {
     return closing ??= Promise.resolve().then(() => client?.end()).catch(() => {});
@@ -204,6 +206,7 @@ async function open(profileHome, connectionString, runtime = {}) {
       digest = restored.digest;
     }
     await verify();
+    if (includesProfile()) console.log('Game save restored.');
 
     async function flush() {
       await verify();
@@ -226,6 +229,10 @@ async function open(profileHome, connectionString, runtime = {}) {
         await client.query('COMMIT');
         digest = snapshot.digest;
         names = snapshot.names;
+        if (!reportedSave && includesProfile()) {
+          reportedSave = true;
+          console.log('First game save committed.');
+        }
       } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
         throw error;

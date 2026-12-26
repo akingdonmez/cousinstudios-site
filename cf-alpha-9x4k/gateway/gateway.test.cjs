@@ -2,12 +2,14 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const {randomBytes,createHash} = require('node:crypto');
+const {randomBytes} = require('node:crypto');
+const {gzipSync} = require('node:zlib');
 const {createGateway} = require('./gateway.cjs');
 
 async function fixture(t, enabled=true) {
   const origin = 'https://preview.test';
-  let user = '1', calls = 0;
+  let user = '1', calls = 0, live = false;
+  const assets = [];
   const server = createGateway({ origin, clientId:'test', clientSecret:enabled?'test':null,
     users:new Set(['1','2']),key:randomBytes(32) }, async(url, opts) => {
       calls++;
@@ -17,6 +19,9 @@ async function fixture(t, enabled=true) {
       }
       assert.equal(url, 'https://api.github.com/user');
       return Response.json({id:user});
+    }, {
+      online: () => live,
+      openAsset(name) { assets.push(name); return gzipSync('asset ' + name); },
     });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
@@ -24,7 +29,9 @@ async function fixture(t, enabled=true) {
     return new Promise((resolve,reject)=>{
       const req=http.request({hostname:'127.0.0.1', port:server.address().port,path,method,
         headers:{host:'preview.test',cookie,...headers}}, res=>{
-          res.resume();
+          res.body = '';
+          res.setEncoding('utf8');
+          res.on('data', chunk => { res.body += chunk; });
           res.on('end',()=>resolve(res));
       });
       req.on('error',reject);
@@ -39,7 +46,7 @@ async function fixture(t, enabled=true) {
     assert.equal(redirect.searchParams.get('scope'),null);
     return [ '/github/callback?code=test&state='+redirect.searchParams.get('state'), login.headers['set-cookie'][0].split(';')[0]];
   }
-  return {get,start,setUser:id=>{user=id;},calls:()=>calls};
+  return {get,start,setUser:id=>{user=id;},calls:()=>calls,assets,setLive:value=>{live=value;}};
 }
 test('unconfigured instance remains closed',async t=>{
   const {get}=await fixture(t,false);
@@ -52,6 +59,56 @@ test('assets and socket require a verified user',async t=>{
   for(const path of ['/play/','/play/online/','/play/Build/ui-web.wasm','/world/world-001.enc'])
     assert.equal((await get(path)).statusCode,403);
   assert.equal((await get('/','',{Upgrade:'websocket',Connection:'Upgrade',origin:'https://preview.test'})).statusCode,403);
+});
+test('cold start waits for both storage and Unity, then opens only the online entry',async t=>{
+  const f=await fixture(t);
+  const callback=await f.get(...await f.start());
+  assert.equal(callback.statusCode,303);
+  assert.equal(callback.headers.location,'/play/online/');
+  const session=callback.headers['set-cookie'][1].split(';')[0];
+  for (const path of ['/',callback.headers.location]) {
+    const wait=await f.get(path,session);
+    assert.equal(wait.statusCode,200);
+    assert.equal(wait.headers.refresh,'3; url=/play/online/');
+    assert.equal(wait.headers['cache-control'],'private, no-store');
+    assert.match(wait.body,/otomatik başlayacak/);
+    assert.match(wait.body,/<a href="\/play\/online\/">Tekrar dene<\/a>/);
+    assert.doesNotMatch(wait.body,/href="\/play\/"/);
+  }
+  assert.equal((await f.get('/healthz')).statusCode,200);
+  assert.equal((await f.get('/play/online/Build/ui-web.wasm',session)).statusCode,503);
+  assert.deepEqual(f.assets,[]);
+  f.setLive(true);
+  const ready=await f.get('/play/online/',session);
+  assert.equal(ready.statusCode,200);
+  assert.equal(ready.headers.refresh,undefined);
+  assert.equal(ready.body,'asset index.html');
+  assert.equal((await f.get('/play/online/Build/ui-web.wasm',session)).body,'asset Build/ui-web.wasm');
+  assert.deepEqual(f.assets,['index.html','Build/ui-web.wasm']);
+  assert.match((await f.get('/',session)).body,/href="\/play\/online\/"/);
+});
+test('bookmarks use the canonical online path, expired browser sessions can sign in again',async t=>{
+  const f=await fixture(t);
+  const callback=await f.get(...await f.start());
+  const session=callback.headers['set-cookie'][1].split(';')[0];
+  for (const live of [false,true]) {
+    f.setLive(live);
+    for (const path of ['/play','/play/','/play/?source=old','/play/index.html','/play/online','/play/online/index.html']) {
+      const legacy=await f.get(path,session);
+      assert.equal(legacy.statusCode,303);
+      assert.equal(legacy.headers.location,'/play/online/');
+      assert.equal(legacy.headers['set-cookie'],undefined);
+    }
+  }
+  assert.deepEqual(f.assets,[]);
+  await f.get('/logout',session,{origin:'https://preview.test'},'POST');
+  for (const path of ['/play/','/play/online/']) {
+    const expired=await f.get(path,session,{accept:'text/html,application/xhtml+xml'});
+    assert.equal(expired.statusCode,303);
+    assert.equal(expired.headers.location,'/');
+  }
+  assert.equal((await f.get('/play/online/Build/ui-web.data',session,{accept:'text/html'})).statusCode,403);
+  assert.deepEqual(f.assets,[]);
 });
 test('state belongs to one browser, expires on use and cannot be replayed',async t=>{
   const f=await fixture(t);
