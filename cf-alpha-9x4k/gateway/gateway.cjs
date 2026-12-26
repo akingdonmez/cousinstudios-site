@@ -49,12 +49,18 @@ function redirect(res, target, cookies = []) {
   res.writeHead(303, { Location: target });
   res.end();
 }
+function signedPage(res, message, button) {
+  // no-referrer can turn a form POST's Origin into "null". Keep the strict
+  // logout check and allow referrers only on the same origin for these pages.
+  res.setHeader('Referrer-Policy', 'same-origin');
+  return page(res, 200, message, button + signOut);
+}
 function waiting(res) {
   // Health checks must pass before the previous instance releases its database lock.
   // Only the canonical WebGL path selects the shared save on the client.
   res.setHeader('Refresh', '3; url=' + gamePath);
-  return page(res, 200, 'Ortak dünya açılıyor. Kayıtlar hazır olduğunda oyun otomatik başlayacak.',
-    '<a href="' + gamePath + '">Tekrar dene</a>' + signOut);
+  return signedPage(res, 'Ortak dünya açılıyor. Kayıtlar hazır olduğunda oyun otomatik başlayacak.',
+    '<a href="' + gamePath + '">Tekrar dene</a>');
 }
 function fail(socket, status = '403 Forbidden') {
   socket.end('HTTP/1.1 ' + status + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
@@ -182,7 +188,7 @@ function createGateway(config, request = fetch, runtime = {}) {
     if (url.pathname === '/') {
       if (!session) return page(res, 200, 'Yalnızca davetli oyuncular katılabilir.', '<a href="/login">GitHub ile giriş yap</a>');
       if (!isOnline()) return waiting(res);
-      return page(res, 200, 'Ortak dünya hazır.', '<a href="' + gamePath + '">Oyunu aç</a>' + signOut);
+      return signedPage(res, 'Ortak dünya hazır.', '<a href="' + gamePath + '">Oyunu aç</a>');
     }
     const entry = entryPaths.has(url.pathname);
     // A deploy invalidates in-memory browser sessions. Give navigations a way to sign in again.

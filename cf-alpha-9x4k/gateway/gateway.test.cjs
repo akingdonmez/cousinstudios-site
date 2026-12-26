@@ -138,3 +138,21 @@ test('third account denied. Two allowed IDs get independent secure sessions and 
     assert.equal((await f.get('/play/',cookie)).statusCode,403);
   }
 });
+
+test('logout forms keep the same-origin POST header during boot and after startup', async t => {
+  const f = await fixture(t);
+  const callback = await f.get(...await f.start());
+  assert.equal(callback.headers['referrer-policy'], 'no-referrer');
+  const session = callback.headers['set-cookie'][1].split(';')[0];
+  for (const live of [false, true]) {
+    f.setLive(live);
+    const landing = await f.get('/', session);
+    assert.match(landing.body, /method="post" action="\/logout"/);
+    assert.equal(landing.headers['referrer-policy'], 'same-origin');
+  }
+  for (const origin of ['null','https://outside.test']) {
+    assert.equal((await f.get('/logout', session, {origin}, 'POST')).statusCode,405);
+  }
+  assert.equal((await f.get('/logout',session,{origin:'https://preview.test'},'POST')).statusCode,303);
+  assert.equal((await f.get('/play/online/',session)).statusCode,403);
+});
