@@ -1,0 +1,108 @@
+name: Chibi · Sunucuyu güncelle
+run-name: "Chibi · ${{ inputs.publish && 'Yayın isteği' || 'Kontrol' }} · @${{ github.actor }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Kontroller geçince site main dalındaki Chibi paketini Render’a gönder"
+        type: boolean
+        required: true
+        default: false
+
+permissions: {}
+concurrency:
+  group: chibi-preview-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Chibi paketini ve giriş kontrollerini sına
+    if: >-
+      github.repository == 'akingdonmez/cousinstudios-site' &&
+      github.ref == 'refs/heads/main' &&
+      (github.actor == 'akingdonmez' || github.actor == 'd1bucc1') &&
+      (github.triggering_actor == 'akingdonmez' || github.triggering_actor == 'd1bucc1')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: cf-alpha-9x4k/gateway
+      - name: Şifreli istemci ve sunucu paketini kontrol et
+        working-directory: cf-alpha-9x4k/gateway
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, sys
+          root = pathlib.Path("world")
+          metadata = json.loads((root / "manifest.json").read_text())
+          count = metadata["count"]
+          if not 1 <= count <= 52 or metadata["entry"] != "ChibiFrontierServer.x86_64":
+              sys.exit("Sunucu paketi tanınmadı.")
+          digest = hashlib.sha256()
+          total = 0
+          for index in range(count):
+              part = (root / f"world-{index:03}.enc").read_bytes()
+              total += len(part)
+              digest.update(part)
+          if digest.hexdigest() != metadata["sha256"] or total != metadata["bytes"]:
+              sys.exit("Sunucu paketi manifest ile eşleşmiyor.")
+          for name in ["index.html", "manifest.json", *("Build/ui-web." + ext for ext in
+                       ("data", "loader.js", "framework.js", "wasm"))]:
+              if (pathlib.Path("bundle") / (name + ".enc")).stat().st_size < 29:
+                  sys.exit("WebGL paketi eksik.")
+          PY
+      - name: Erişim ve kayıt testlerini çalıştır
+        working-directory: cf-alpha-9x4k/gateway
+        run: node --test gateway.test.cjs storage.test.cjs
+
+  deploy:
+    name: Yayın bağlantısını kontrol et ve seçildiyse yayını başlat
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      # No checkout. The tests and project files never see the deploy hook.
+      - name: Yalnızca kontrol edilen güncel main sürümünü gönder
+        env:
+          HOOK: ${{ secrets.CHIBI_RENDER_DEPLOY_HOOK }}
+          PUBLISH: ${{ inputs.publish }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import http.client, os, re, subprocess, sys, urllib.parse
+          target = urllib.parse.urlsplit(os.environ.pop("HOOK").strip())
+          params = urllib.parse.parse_qs(target.query, keep_blank_values=True)
+          if (target.scheme != "https" or target.netloc != "api.render.com" or
+              not re.fullmatch(r"/deploy/srv-[a-z0-9]+", target.path) or target.fragment or
+              set(params) != {"key"} or len(params["key"]) != 1 or not params["key"][0]):
+              sys.exit("Chibi yayın bağlantısı eksik veya geçersiz.")
+          sha = os.environ["GITHUB_SHA"]
+          latest = subprocess.check_output(["gh", "api", "repos/akingdonmez/cousinstudios-site/git/ref/heads/main",
+                                            "--jq", ".object.sha"], text=True).strip()
+          if latest != sha:
+              sys.exit("main değişti. Yeni sürümle tekrar başlatın.")
+          message = "Kontroller geçti. Yayın seçilmedi, sunucu değişmedi."
+          if os.environ["PUBLISH"] == "true":
+              params["ref"] = [sha]
+              conn = http.client.HTTPSConnection("api.render.com", timeout=25)
+              try:
+                  conn.request("POST", target.path + "?" + urllib.parse.urlencode(params, doseq=True), body=b"")
+                  response = conn.getresponse()
+                  if response.status not in (200, 202):
+                      sys.exit(f"Render isteği reddetti (HTTP {response.status}).")
+                  message = "Render yayını sıraya aldı." if response.status == 202 else "Render yayını başlattı."
+                  message += " Sunucunun hazır olduğu ayrıca doğrulanmalı."
+              except (OSError, http.client.HTTPException):
+                  sys.exit("Render yanıtı alınamadı. Yeniden denemeden önce yayını kontrol edin.")
+              finally:
+                  conn.close()
+          print(message)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"**Chibi · {sha[:7]}** — {message}", file=summary)
+          PY
