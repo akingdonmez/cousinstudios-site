@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Privacidad · FileBlink</title>
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<header><div class="main">
+<div class="top"><img class="logo" src="FileBlink.svg" alt="FileBlink"><nav class="tabs"><a href="support.es.html" hreflang="es" lang="es">Ayuda</a><a href="privacy.es.html" hreflang="es" lang="es" aria-current="page">Privacidad</a></nav></div>
+<nav class="languages" aria-label="Idioma"><a href="gizlilik.html" hreflang="tr" lang="tr">Türkçe</a><a href="privacy.html" hreflang="en" lang="en">English</a><a href="privacy.de.html" hreflang="de" lang="de">Deutsch</a><a href="privacy.es.html" hreflang="es" lang="es" aria-current="page">Español</a><a href="privacy.fr.html" hreflang="fr" lang="fr">Français</a><a href="privacy.ja.html" hreflang="ja" lang="ja">日本語</a><a href="privacy.pt.html" hreflang="pt-BR" lang="pt-BR">Português (Brasil)</a></nav>
+</div></header>
+<main>
+<div class="intro"><div class="main"><h1>Privacidad</h1></div></div>
+<div class="main grid">
+<aside><b>En esta página</b><ol><li><a href="#s1">Archivos y notas</a></li><li><a href="#s2">Información en tus dispositivos</a></li><li><a href="#s3">Dispositivos cercanos</a></li><li><a href="#s4">Copias temporales en transferencias por proximidad</a></li><li><a href="#s5">Otros servicios</a></li><li><a href="#s6">Comunicaciones con soporte</a></li><li><a href="#s7">Registros de alojamiento</a></li><li><a href="#s8">Tus derechos y cómo ejercerlos</a></li><li><a href="#s9">Permisos y servicios</a></li></ol></aside>
+<article><section id="s1"><h2>Archivos y notas</h2>
+<p>FileBlink transfiere los archivos y las notas que elijas directamente entre dispositivos. No necesitas una cuenta de FileBlink. No subimos el contenido a un servidor del desarrollador para realizar la transferencia. Los archivos pueden incluir metadatos, como el lugar donde se tomó una foto.</p>
+<p>Otros dispositivos que hayas autorizado pueden acceder a los archivos y notas compartidos en el PC. Con la vinculación manual o por código QR, el destinatario puede ver los nombres y tamaños de los archivos y la longitud de la nota, si la hay, antes de aceptar el envío. El remitente puede recibir información sobre los elementos guardados. Revocar el acceso no elimina las copias que el destinatario ya ha guardado.</p></section>
+<section id="s2"><h2>Información en tus dispositivos</h2>
+<p>El acceso a la red local permite detectar dispositivos y conectarse. La cámara se usa para escanear códigos QR. Durante la detección, otros dispositivos de la red pueden ver direcciones locales e información del servicio. Los dispositivos pueden conservar datos de vinculación, preferencias y registros de transferencias pendientes. El historial opcional puede guardar información de las últimas 100 transferencias.</p>
+<p>FileBlink usa los tamaños de archivo y los resúmenes calculados a partir del contenido para comparar copias y verificar el guardado. Una interrupción puede dejar copias temporales. Puedes desvincular el PC desde el móvil, revocar el acceso desde el PC y borrar el historial. Gestiona por separado las copias guardadas en cada dispositivo.</p>
+<p>Si activas la copia de seguridad de carpetas, las fotos y los vídeos de la carpeta elegida pueden copiarse al PC conectado sin otra confirmación. Desactivarla no borra las copias existentes. En dispositivos Android compatibles, el sistema debe pedir confirmación para mover los elementos a la papelera. Si sincronizas con la nube, los borrados pueden afectar a otros dispositivos.</p></section>
+<section id="s3"><h2>Dispositivos cercanos</h2>
+<p>Google Nearby Connections usa Bluetooth y Wi-Fi para detectar y conectar móviles. Mientras tu móvil esté visible, los dispositivos cercanos pueden ver su nombre temporal y deducir que estás cerca. El móvil deja de ser visible al salir de la pantalla de recepción o al agotarse el tiempo.</p>
+<p>Al conectarse, los móviles intercambian nombres temporales. Una vez confirmado el código en ambos, el móvil de destino recibe los nombres y tamaños de los archivos y la longitud de la nota en bytes, si la hay. Los archivos y el texto de la nota solo se envían cuando el destinatario acepta la lista.</p>
+<p>El iPhone puede pedir acceso a Bluetooth y a la red local y, para unirse a un punto de acceso Wi-Fi, a la ubicación mientras usas la aplicación. Según la versión, Android puede pedir acceso a dispositivos cercanos y a dispositivos Wi-Fi cercanos. En Android 12L y versiones anteriores también puede pedir acceso a la ubicación.</p>
+<p>En Android, el SDK de Nearby de los Servicios de Google Play recopila los tiempos de detección y conexión, la fiabilidad y la velocidad de transferencia al buscar dispositivos y conectarse. Para mejorar el servicio, asocia estos datos al modelo del dispositivo, el país, la versión de compilación y el nombre del paquete de la aplicación. Puedes controlar la recopilación en <strong>Ajustes → Google → Uso y diagnóstico</strong>.</p></section>
+<section id="s4"><h2>Copias temporales en transferencias por proximidad</h2>
+<p>Cada móvil guarda los datos para reanudar la transferencia en el espacio privado de FileBlink, excluido de las copias de seguridad del sistema. El móvil de origen puede guardar copias temporales y el de destino, fragmentos recibidos y archivos pendientes de guardar. El registro puede incluir nombres, tamaños, sumas de verificación, una clave de transferencia, el progreso, el estado de guardado y la nota adjunta.</p>
+<p>El móvil de origen elimina su registro al recibir la confirmación de entrega y el de destino, al guardar todos los archivos. El plazo de 24 horas cuenta desde la última vez que se guardó el progreso en ese móvil. FileBlink elimina las copias caducadas la próxima vez que puede revisar los archivos.</p>
+<p>Al pausar se conserva el registro. Para descartarlo, toca la papelera en <strong>Transferencias pendientes</strong> y confirma con <strong>Quitar</strong>. Se borran el registro y la copia temporal de ese móvil y ya no podrás reanudar el envío. Se conservan los originales, los archivos guardados y la copia del otro móvil.</p></section>
+<section id="s5"><h2>Otros servicios</h2>
+<p>En Android, Google ML Kit escanea códigos QR y puede enviar datos de uso y diagnóstico a Google. La tienda móvil gestiona las compras de Pro y su restauración. FileBlink puede consultar en la tienda si tu compra está activa y guardar el resultado en el dispositivo.</p>
+<p>Si compartes un archivo o una nota con otra aplicación o servicio de IA, el contenido se entrega a ese destino. Si compartes el portapapeles, el texto copiado puede aparecer en el dispositivo conectado. Las aplicaciones externas y los proveedores de servicios en la nube aplican sus propias condiciones de tratamiento de datos.</p></section>
+<section id="s6"><h2>Comunicaciones con soporte</h2>
+<p>Los correos de soporte o privacidad que envíes a info@cousinstudios.com (incluida tu dirección, el contenido del mensaje y los detalles técnicos que compartas) se tratan únicamente para atender y responder tu solicitud. La correspondencia se elimina tras resolver la consulta y como máximo en 12 meses, salvo obligación legal.</p></section>
+<section id="s7"><h2>Registros de alojamiento</h2>
+<p>Estas páginas de ayuda y privacidad no usan cookies, analíticas, publicidad ni scripts externos. Están alojadas en GitHub Pages bajo cousinstudios.com. Al abrir una página, GitHub Inc. puede procesar registros estándar de acceso al servidor (como dirección IP, navegador y fecha) para la entrega y seguridad del servicio según su política de privacidad.</p></section>
+<section id="s8"><h2>Tus derechos y cómo ejercerlos</h2>
+<p>Conforme al RGPD y a la normativa de protección de datos aplicable, puedes ejercer tus derechos de acceso, rectificación, supresión, limitación del tratamiento, oposición y portabilidad escribiendo a info@cousinstudios.com. Las solicitudes se responden de forma gratuita en un plazo máximo de 30 días. También puedes presentar una reclamación ante tu autoridad local de protección de datos.</p></section>
+<section id="s9"><h2>Permisos y servicios</h2>
+<p>La aplicación de Windows utiliza un panel local en loopback (TCP 18765), transferencias TLS en red local (TCP 18766) y descubrimiento mDNS, accede solo a carpetas elegidas por el usuario y ofrece portapapeles compartido opcional de hasta 10 minutos y el asistente local FileBlinkMCP.exe si se configura. No incluye anuncios, telemetría, subidas a la nube ni compras integradas. Las aplicaciones móviles utilizan cámara (QR), red local, Bluetooth/Wi-Fi (Dispositivos cercanos), en iOS permiso para añadir fotos y ubicación al usar la app para puntos de acceso temporales, Google ML Kit en Android y Google Play / Apple App Store para compras Pro opcionales.</p></section><dl><dt>Editor</dt><dd>Akın Geridönmez (Cousin Studios)</dd><dt>Responsable del tratamiento</dt><dd>Akın Geridönmez (Cousin Studios)</dd><dt>Fecha de entrada en vigor</dt><dd>2026-12-27</dd><dt>Correo de soporte</dt><dd><a href="mailto:info@cousinstudios.com">info@cousinstudios.com</a></dd><dt>Consultas de privacidad</dt><dd><a href="mailto:info@cousinstudios.com">info@cousinstudios.com</a></dd></dl></article>
+</div>
+</main>
+<footer class="main tail"><span>FileBlink</span><a href="support.es.html" hreflang="es" lang="es">Ayuda</a></footer>
+</body>
+</html>

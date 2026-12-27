@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Datenschutz · FileBlink</title>
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<header><div class="main">
+<div class="top"><img class="logo" src="FileBlink.svg" alt="FileBlink"><nav class="tabs"><a href="support.de.html" hreflang="de" lang="de">Hilfe</a><a href="privacy.de.html" hreflang="de" lang="de" aria-current="page">Datenschutz</a></nav></div>
+<nav class="languages" aria-label="Sprache"><a href="gizlilik.html" hreflang="tr" lang="tr">Türkçe</a><a href="privacy.html" hreflang="en" lang="en">English</a><a href="privacy.de.html" hreflang="de" lang="de" aria-current="page">Deutsch</a><a href="privacy.es.html" hreflang="es" lang="es">Español</a><a href="privacy.fr.html" hreflang="fr" lang="fr">Français</a><a href="privacy.ja.html" hreflang="ja" lang="ja">日本語</a><a href="privacy.pt.html" hreflang="pt-BR" lang="pt-BR">Português (Brasil)</a></nav>
+</div></header>
+<main>
+<div class="intro"><div class="main"><h1>Datenschutz</h1></div></div>
+<div class="main grid">
+<aside><b>Auf dieser Seite</b><ol><li><a href="#s1">Dateien und Notizen</a></li><li><a href="#s2">Informationen auf deinen Geräten</a></li><li><a href="#s3">Geräte in der Nähe</a></li><li><a href="#s4">Temporäre Kopien bei Übertragungen in der Nähe</a></li><li><a href="#s5">Weitere Dienste</a></li><li><a href="#s6">Supportanfragen</a></li><li><a href="#s7">Protokolle des Hostinganbieters</a></li><li><a href="#s8">Deine Rechte und Kontaktmöglichkeiten</a></li><li><a href="#s9">Berechtigungen und Dienste</a></li></ol></aside>
+<article><section id="s1"><h2>Dateien und Notizen</h2>
+<p>FileBlink überträgt ausgewählte Dateien und Notizen direkt zwischen Geräten. Du brauchst kein FileBlink-Konto. Für die Übertragung laden wir deine Inhalte nicht auf einen Server des Entwicklers hoch. Dateien können Metadaten wie den Aufnahmeort enthalten.</p>
+<p>Andere von dir autorisierte Geräte können auf freigegebene Dateien und Notizen auf dem PC zugreifen. Bei einer Kopplung per QR-Code oder von Hand kann die empfangende Person vor der Annahme Dateinamen, Größen und die Länge einer etwaigen Notiz sehen. Der Absender kann erfahren, welche Elemente gespeichert wurden. Ein Widerruf des Zugriffs löscht keine bereits gespeicherten Kopien auf dem Zielgerät.</p></section>
+<section id="s2"><h2>Informationen auf deinen Geräten</h2>
+<p>Der lokale Netzwerkzugriff dient der Geräteerkennung und dem Verbindungsaufbau. Die Kamera scannt QR-Codes. Bei der Suche können andere Geräte im Netzwerk lokale Adressen und Dienstinformationen sehen. Kopplungsdaten, Einstellungen und ausstehende Übertragungen können auf dem Gerät gespeichert werden. Der optionale Verlauf kann Angaben zu den letzten 100 Übertragungen enthalten.</p>
+<p>FileBlink vergleicht Kopien und überprüft gespeicherte Dateien anhand ihrer Größe und aus dem Inhalt berechneter Hashwerte. Nach Unterbrechungen können temporäre Kopien zurückbleiben. Du kannst den PC auf dem Smartphone entfernen, den Zugriff auf dem PC widerrufen und den Verlauf löschen. Verwalte gespeicherte Kopien auf jedem Gerät einzeln.</p>
+<p>Bei aktivierter Ordnersicherung können Fotos und Videos aus dem gewählten Ordner ohne erneute Bestätigung auf den verbundenen PC kopiert werden. Wenn du die Sicherung deaktivierst, bleiben vorhandene Kopien erhalten. Auf unterstützten Android-Geräten erfordert das Verschieben in den Papierkorb eine Systembestätigung. Bei aktiver Cloud-Synchronisierung können Löschungen auch andere Geräte betreffen.</p></section>
+<section id="s3"><h2>Geräte in der Nähe</h2>
+<p>Google Nearby Connections findet und verbindet Smartphones über Bluetooth und WLAN. Solange dein Gerät sichtbar ist, können andere Geräte seinen vorübergehenden Namen sehen und deine Nähe erkennen. Die Sichtbarkeit endet, wenn du die Empfangsansicht verlässt oder die Zeit abläuft.</p>
+<p>Beim Verbindungsaufbau tauschen die Geräte vorübergehende Namen aus. Sobald beide Seiten den Code bestätigt haben, erhält das Zielgerät die Dateinamen, die Dateigrößen und die Länge einer etwaigen Notiz in Byte. Dateien und Notiztext werden erst übertragen, wenn die Liste auf dem Zielgerät akzeptiert wurde.</p>
+<p>Auf dem iPhone können Bluetooth und lokaler Netzwerkzugriff nötig sein, für einen WLAN-Hotspot auch der Standortzugriff bei Verwendung der App. Android kann je nach Version Zugriff auf Geräte und WLAN-Geräte in der Nähe anfordern. Bis einschließlich Android 12L kann auch der Standortzugriff erforderlich sein.</p>
+<p>Unter Android erfasst das Nearby SDK der Google Play-Dienste beim Suchen und Verbinden die Dauer der Suche und des Verbindungsaufbaus, die Zuverlässigkeit und den Datendurchsatz. Zur Verbesserung des Dienstes werden diese Werte mit Gerätemodell, Land, Build-Version und Paketnamen der App verknüpft. Du kannst die Erfassung unter <strong>Einstellungen → Google → Nutzung und Diagnose</strong> steuern.</p></section>
+<section id="s4"><h2>Temporäre Kopien bei Übertragungen in der Nähe</h2>
+<p>Beide Geräte speichern die Daten zum Fortsetzen im privaten Bereich von FileBlink, der von Systemsicherungen ausgenommen ist. Das sendende Gerät kann Dateikopien enthalten, das Zielgerät bereits empfangene Teile und noch zu speichernde Dateien. Ein Eintrag kann Dateinamen, Größen, Prüfsummen, Übertragungsschlüssel, Fortschritt, Speicherstatus und eine beigefügte Notiz enthalten.</p>
+<p>Das sendende Gerät löscht seinen Eintrag bei der Empfangsbestätigung, das Zielgerät nach dem Speichern aller Dateien. Die Frist beträgt 24 Stunden ab dem zuletzt auf dem jeweiligen Gerät gespeicherten Fortschritt. FileBlink löscht abgelaufene Kopien bei der nächsten möglichen Dateiprüfung.</p>
+<p>Beim Pausieren bleibt der Eintrag erhalten. Zum Löschen tippe unter <strong>Ausstehende Übertragungen</strong> auf den Papierkorb und bestätige mit <strong>Entfernen</strong>. Damit löschst du den lokalen Eintrag und die temporäre Kopie. Eine Fortsetzung ist dann nicht mehr möglich. Originale, gespeicherte Dateien und die Kopie auf dem anderen Gerät bleiben erhalten.</p></section>
+<section id="s5"><h2>Weitere Dienste</h2>
+<p>Google ML Kit scannt auf Android QR-Codes und kann Nutzungs- und Diagnosedaten an Google übermitteln. Dein mobiler App-Store verwaltet Pro-Käufe und deren Wiederherstellung. FileBlink kann die Kaufberechtigung beim Store prüfen und das Ergebnis auf deinem Gerät speichern.</p>
+<p>Wenn du Dateien oder Notizen mit einer anderen App oder einem KI-Dienst teilst, gelangen die Inhalte dorthin. Bei aktivierter Zwischenablagefreigabe kann kopierter Text auf dem verbundenen Gerät erscheinen. Für externe Apps und Cloud-Anbieter gelten deren eigene Datenverarbeitungsbedingungen.</p></section>
+<section id="s6"><h2>Supportanfragen</h2>
+<p>Support- oder Datenschutz-E-Mails an info@cousinstudios.com (einschließlich deiner E-Mail-Adresse, des Nachrichteninhalts und freiwillig geteilter technischer Angaben) werden ausschließlich zur Bearbeitung und Beantwortung deiner Anfrage verarbeitet. Die Korrespondenz wird nach Abschluss und spätestens nach 12 Monaten gelöscht, sofern keine gesetzlichen Aufbewahrungspflichten bestehen.</p></section>
+<section id="s7"><h2>Protokolle des Hostinganbieters</h2>
+<p>Diese Hilfe- und Datenschutzseiten verwenden keine Cookies, Analysedienste, Werbung oder Skripte von Drittanbietern. Sie werden über GitHub Pages unter cousinstudios.com bereitgestellt. Beim Aufruf können übliche Server-Zugriffsprotokolle (wie IP-Adresse, Browsertyp und Zeitpunkt) von GitHub Inc. zur Bereitstellung und Sicherheit gemäß der Datenschutzerklärung von GitHub verarbeitet werden.</p></section>
+<section id="s8"><h2>Deine Rechte und Kontaktmöglichkeiten</h2>
+<p>Nach der DSGVO und weiteren anwendbaren Datenschutzgesetzen hast du das Recht auf Auskunft, Berichtigung, Löschung, Einschränkung der Verarbeitung, Widerspruch und Datenübertragbarkeit. Sende Anfragen an info@cousinstudios.com; sie werden innerhalb von 30 Tagen kostenlos beantwortet. Zudem hast du das Recht, dich bei einer zuständigen Datenschutz-Aufsichtsbehörde zu beschweren.</p></section>
+<section id="s9"><h2>Berechtigungen und Dienste</h2>
+<p>Die Windows-Desktop-App nutzt ein lokales Loopback-Panel (TCP 18765), TLS-Übertragungen im lokalen Netzwerk (TCP 18766) und mDNS-Erkennung, arbeitet in von dir gewählten Ordnern und bietet optional bis zu 10-minütiges Zwischenablage-Teilen sowie den freiwilligen lokalen Konsolenhelfer FileBlinkMCP.exe. Sie enthält keine Werbung, Telemetrie, Cloud-Uploads oder In-App-Käufe. Die Mobil-Apps nutzen Kamera (QR), lokales Netzwerk, Bluetooth/WLAN (Geräte in der Nähe), unter iOS Fotomediathek-Hinzufügen und Standort bei App-Nutzung für temporäre Hotspots, Google ML Kit unter Android sowie Google Play / Apple App Store für optionale Pro-Käufe.</p></section><dl><dt>Herausgeber</dt><dd>Akın Geridönmez (Cousin Studios)</dd><dt>Verantwortlicher</dt><dd>Akın Geridönmez (Cousin Studios)</dd><dt>Gültig ab</dt><dd>2026-12-27</dd><dt>Support-E-Mail</dt><dd><a href="mailto:info@cousinstudios.com">info@cousinstudios.com</a></dd><dt>Datenschutzanfragen</dt><dd><a href="mailto:info@cousinstudios.com">info@cousinstudios.com</a></dd></dl></article>
+</div>
+</main>
+<footer class="main tail"><span>FileBlink</span><a href="support.de.html" hreflang="de" lang="de">Hilfe</a></footer>
+</body>
+</html>

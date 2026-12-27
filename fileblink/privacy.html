@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Privacy · FileBlink</title>
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<header><div class="main">
+<div class="top"><img class="logo" src="FileBlink.svg" alt="FileBlink"><nav class="tabs"><a href="support.html" hreflang="en" lang="en">Support</a><a href="privacy.html" hreflang="en" lang="en" aria-current="page">Privacy</a></nav></div>
+<nav class="languages" aria-label="Language"><a href="gizlilik.html" hreflang="tr" lang="tr">Türkçe</a><a href="privacy.html" hreflang="en" lang="en" aria-current="page">English</a><a href="privacy.de.html" hreflang="de" lang="de">Deutsch</a><a href="privacy.es.html" hreflang="es" lang="es">Español</a><a href="privacy.fr.html" hreflang="fr" lang="fr">Français</a><a href="privacy.ja.html" hreflang="ja" lang="ja">日本語</a><a href="privacy.pt.html" hreflang="pt-BR" lang="pt-BR">Português (Brasil)</a></nav>
+</div></header>
+<main>
+<div class="intro"><div class="main"><h1>Privacy</h1></div></div>
+<div class="main grid">
+<aside><b>On this page</b><ol><li><a href="#s1">Files and notes</a></li><li><a href="#s2">Information on your devices</a></li><li><a href="#s3">Nearby devices</a></li><li><a href="#s4">Temporary copies for nearby transfers</a></li><li><a href="#s5">Other services</a></li><li><a href="#s6">Support correspondence</a></li><li><a href="#s7">Hosting logs</a></li><li><a href="#s8">Your rights and how to make a request</a></li><li><a href="#s9">Permissions and services</a></li></ol></aside>
+<article><section id="s1"><h2>Files and notes</h2>
+<p>FileBlink transfers your selected files and notes directly between devices. You do not need a FileBlink account. We do not upload your content to a developer server to perform transfers. Files may include metadata such as where a photo was taken.</p>
+<p>Other devices you have authorized may access shared files and notes on your PC. With QR or manual pairing, the recipient may see file names, sizes and the length of any note before accepting the transfer. The sender may receive a record of which items were saved. Revoking access does not delete copies already saved by the recipient.</p></section>
+<section id="s2"><h2>Information on your devices</h2>
+<p>Local network access supports discovery and connections. Camera access lets you scan QR codes. Other devices on the network may see local addresses and service information during discovery. Devices may retain pairing details, preferences and pending transfer records. Optional history can keep details of the last 100 transfers.</p>
+<p>FileBlink uses file sizes and hashes calculated from file contents to compare copies and verify saves. Interrupted transfers can leave temporary copies. You can forget a PC on your phone, revoke access on your PC and clear your history. Manage saved copies separately on each device.</p>
+<p>If you enable folder backup, photos and videos in your chosen folder may be copied to the connected PC without further confirmation. Turning off backup leaves existing copies in place. On supported Android devices, moving selected items to the trash requires system confirmation. Cloud sync may propagate deletions to other devices.</p></section>
+<section id="s3"><h2>Nearby devices</h2>
+<p>Google Nearby Connections uses Bluetooth and Wi-Fi to discover and connect phones. While your phone is visible, nearby devices can see its temporary alias and infer that you are close by. Visibility ends when you leave the receiving screen or time runs out.</p>
+<p>The phones exchange temporary names when connecting. Once both sides confirm the code, the receiving phone gets the file names, sizes and the length of any note in bytes. Files and note contents are sent only after the receiver accepts the list.</p>
+<p>iPhone may require Bluetooth and local network access, plus location access while using the app to join a Wi-Fi hotspot. Depending on the version, Android may ask for access to nearby devices and nearby Wi-Fi devices. Android 12L and earlier may also require location access.</p>
+<p>On Android, the Google Play services Nearby SDK collects discovery and connection times, reliability and throughput during scanning and connection to improve the service. It associates these metrics with device model, country, build version and app package name. You can control this collection in <strong>Settings → Google → Usage &amp; diagnostics</strong>.</p></section>
+<section id="s4"><h2>Temporary copies for nearby transfers</h2>
+<p>FileBlink stores transfer records in private app storage on each phone, outside system backups. The sender may hold a temporary copy of each file. The receiver may hold partial files and files awaiting a save. Records may include file names, sizes, checksums, a transfer key, progress, save status and any attached note.</p>
+<p>The sender clears its temporary record on confirmation of delivery. The receiver clears its record once all files are saved. The 24-hour window starts when progress was last saved on that phone. FileBlink removes expired copies the next time it can check the files.</p>
+<p>Pausing keeps the record. To cancel, tap the trash icon under <strong>Pending transfers</strong> and confirm with <strong>Remove</strong>. This clears the local copy and record, so you can no longer resume. Originals, saved files and the other phone’s copy are unaffected.</p></section>
+<section id="s5"><h2>Other services</h2>
+<p>On Android, Google ML Kit provides QR scanning and may send usage and diagnostic information to Google. Your mobile app store handles Pro purchases and restores. FileBlink may check your entitlement with the store and save the result on your device.</p>
+<p>If you choose to share a file or note with another app or an AI service, that destination receives the content. When clipboard sharing is on, copied text may appear on the connected device. External apps and cloud services process data under their own terms.</p></section>
+<section id="s6"><h2>Support correspondence</h2>
+<p>Support or privacy emails you send to info@cousinstudios.com (including your email address, message content and any technical details you choose to share) are processed solely to review and respond to your inquiry. Correspondence is deleted once resolved and no later than 12 months afterward unless retention is required by law.</p></section>
+<section id="s7"><h2>Hosting logs</h2>
+<p>These support and privacy pages use no cookies, analytics, ads or third-party scripts. They are hosted on GitHub Pages under cousinstudios.com. When you load a page, standard web server access logs (such as IP address, user agent and timestamp) may be processed by GitHub Inc. for delivery and security under GitHub&#x27;s privacy policy.</p></section>
+<section id="s8"><h2>Your rights and how to make a request</h2>
+<p>Under the GDPR, UK GDPR, Türkiye&#x27;s KVKK and other applicable data protection laws, you have the right to request access, rectification, erasure, restriction of processing, objection and data portability. Send requests to info@cousinstudios.com; requests are answered free of charge within 30 days. You also have the right to lodge a complaint with your local data protection authority (or the Personal Data Protection Board in Türkiye).</p></section>
+<section id="s9"><h2>Permissions and services</h2>
+<p>The Windows desktop app runs as the current user with a loopback panel (TCP 18765), local-network TLS transfers (TCP 18766) and mDNS discovery, accesses user-selected folders, and offers optional 10-minute clipboard sharing and an opt-in local FileBlinkMCP.exe console helper. It contains no ads, telemetry, cloud uploads or in-app purchases. Mobile apps use camera (QR), local network, Bluetooth/Wi-Fi (Nearby Connections on Android and iOS, plus when-in-use location on iOS for temporary hotspots and add-only photo library access), Android Google ML Kit for QR scanning, and Google Play / Apple App Store billing for optional Pro upgrades.</p></section><dl><dt>Publisher</dt><dd>Akın Geridönmez (Cousin Studios)</dd><dt>Data controller</dt><dd>Akın Geridönmez (Cousin Studios)</dd><dt>Effective date</dt><dd>2026-12-27</dd><dt>Support email</dt><dd><a href="mailto:info@cousinstudios.com">info@cousinstudios.com</a></dd><dt>Privacy requests</dt><dd><a href="mailto:info@cousinstudios.com">info@cousinstudios.com</a></dd></dl></article>
+</div>
+</main>
+<footer class="main tail"><span>FileBlink</span><a href="support.html" hreflang="en" lang="en">Support</a></footer>
+</body>
+</html>
