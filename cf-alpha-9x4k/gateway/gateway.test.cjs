@@ -231,7 +231,9 @@ test('cold start waits for both storage and Unity, then opens only the online en
   for (const path of ['/',callback.headers.location]) {
     const wait=await f.get(path,session);
     assert.equal(wait.statusCode,200);
-    assert.equal(wait.headers.refresh,'3; url=/play/online/');
+    assert.equal(wait.headers.refresh,undefined);
+    assert.match(wait.body,/location\.replace\(retry\.href\)/);
+    assert.match(wait.body,/role="status"/);
     assert.equal(wait.headers['cache-control'],'private, no-store');
     assert.match(wait.body,/otomatik başlayacak/);
     assert.match(wait.body,/<a href="\/play\/online\/">Tekrar dene<\/a>/);
@@ -249,6 +251,52 @@ test('cold start waits for both storage and Unity, then opens only the online en
   assert.deepEqual(f.assets,['index.html','Build/ui-web.wasm']);
   assert.match((await f.get('/',session)).body,/href="\/play\/online\/"/);
 });
+test('waiting navigation pauses on focus, offline, hidden and submit, then retries only the game path', async t => {
+  const f = await fixture(t);
+  const session = (await f.get(...await f.start())).headers['set-cookie'][1].split(';')[0];
+  const {body} = await f.get('/play/online/', session);
+  assert.doesNotMatch(body, /<script[^>]+src=|<meta[^>]+http-equiv/i);
+  const script = body.match(/<script>([\s\S]+?)<\/script>/)[1];
+  const events = new EventTarget(), routes = [];
+  const retry = Object.assign(new EventTarget(), {href: body.match(/<a href="([^"]+)"/)[1]});
+  const label = {parentElement:{dataset:{auto:'auto'}}};
+  const nav = {onLine:true};
+  let timer;
+  const document = Object.assign(new EventTarget(), {
+    querySelector: selector => selector === 'a' ? retry : label
+  });
+  require('node:vm').runInNewContext(script, {
+    document, navigator:nav, location:{replace:url => routes.push(url)},
+    addEventListener:events.addEventListener.bind(events),
+    setTimeout(fn, ms) { assert.equal(ms, 3000); assert.equal(timer, undefined); return timer = fn; },
+    clearTimeout(id) { if (id === timer) timer = undefined; },
+  });
+  assert.equal(typeof timer, 'function');
+  document.activeElement = {matches: () => true};
+  document.dispatchEvent(new Event('focusin'));
+  assert.equal(timer, undefined);
+  document.activeElement = null;
+  document.dispatchEvent(new Event('focusout'));
+  assert.equal(typeof timer, 'function');
+  nav.onLine = false;
+  events.dispatchEvent(new Event('offline'));
+  assert.equal(timer, undefined);
+  document.hidden = true;
+  nav.onLine = true;
+  events.dispatchEvent(new Event('online'));
+  assert.equal(timer, undefined);
+  document.hidden = false;
+  document.dispatchEvent(new Event('visibilitychange'));
+  const pending = timer;
+  document.dispatchEvent(new Event('submit'));
+  assert.equal(timer, undefined);
+  pending();
+  assert.deepEqual(routes, []);
+  events.dispatchEvent(new Event('pageshow'));
+  timer();
+  assert.deepEqual(routes, ['/play/online/']);
+});
+
 const ws = {origin:'https://preview.test', Upgrade:'websocket', Connection:'Upgrade',
   'Sec-WebSocket-Version':'13', 'Sec-WebSocket-Key':randomBytes(16).toString('base64')};
 
@@ -279,11 +327,11 @@ test('a running child loses and regains its listener without stale entry or upgr
   await new Promise(resolve => mirror.close(resolve));
   assert.equal(world.isRunning(run), true);
   assert.equal(await probe(), false);
-  assert.equal((await f.get('/', first)).headers.refresh, '3; url=/play/online/');
+  assert.match((await f.get('/', first)).body, /Tekrar dene/);
   assert.equal((await f.get('/', first, ws)).statusCode, 503);
   const second = await login();
   assert.equal((await f.get('/play/online/', first)).statusCode, 403);
-  assert.equal((await f.get('/play/online/', second)).headers.refresh, '3; url=/play/online/');
+  assert.match((await f.get('/play/online/', second)).body, /Tekrar dene/);
   assert.equal((await f.get('/play/online/Build/ui-web.wasm', second)).statusCode, 503);
   assert.equal((await f.get('/healthz')).body, 'ok');
   assert.deepEqual(f.assets, ['index.html']);

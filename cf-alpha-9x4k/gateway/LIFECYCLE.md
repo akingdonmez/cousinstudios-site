@@ -20,3 +20,7 @@ Yerel prova için `node --test --test-name-pattern="cold restore" storage.test.c
 ## Dosya aktarımı
 
 Oyun dosyaları için GET ve HEAD aynı sıkıştırma tercihini izler. Gzip kapalıysa düz içerik, iki biçim de reddedilmişse dosya açılmadan 406 döner. Eşzamanlı istekler aynı dosyanın açılmasını paylaşabilir. Sonuç önbelleğe alınmaz. Yerel kontrol için `node --test --test-name-pattern="asset encoding" gateway.test.cjs` çalıştırılır.
+
+## Bekleme ekranı
+
+Üç saniyelik otomatik deneme, düğme veya bağlantı odaklandığında, sekme gizlendiğinde ve bağlantı kesildiğinde duraklar. Çıkış gönderilince bekleyen deneme iptal edilir. JavaScript kapalıysa “Tekrar dene” bağlantısı çalışır. Yerel kontrol için `node --test --test-name-pattern="waiting navigation" gateway.test.cjs` çalıştırılır.

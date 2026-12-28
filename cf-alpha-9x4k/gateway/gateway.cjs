@@ -35,7 +35,7 @@ const cookieName = '__Host-Frontier';
 const flowName = '__Host-FrontierFlow';
 const gamePath = '/play/online/';
 const entryPaths = new Set(['/play', '/play/', '/play/index.html', '/play/online', gamePath, gamePath + 'index.html']);
-const signOut = '<form method="post" action="/logout" style="margin-top:2rem"><button style="background:transparent;color:white">Çıkış yap</button></form>';
+const signOut = '<form method="post" action="/logout"><button type="submit">Çıkış yap</button></form>';
 function cookie(name, value, seconds) {
   return name + '=' + value + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=' + seconds;
 }
@@ -69,11 +69,33 @@ function openAsset(name, key) {
   decoder.setAAD(Buffer.from(name, 'utf8'));
   return Buffer.concat([decoder.update(data.subarray(28)), decoder.final()]);
 }
+const pageHead = `<!DOCTYPE html><html lang="tr"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>Chibi Frontier Survival</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100dvh;display:flex;
+  background:radial-gradient(ellipse at 50% 0,#193551,transparent 75%),#0e1d30;
+  color:#fff7e4;font:1.125rem/1.5 system-ui,sans-serif;
+  padding:calc(16px + env(safe-area-inset-top,0px)) calc(18px + env(safe-area-inset-right,0px))
+          calc(16px + env(safe-area-inset-bottom,0px)) calc(18px + env(safe-area-inset-left,0px))}
+main{margin:auto;min-width:0;width:min(100%,26rem);text-align:center;overflow-wrap:anywhere}
+h1{margin:0;font:700 2rem/1.12 Georgia,serif;text-wrap:balance}
+p{color:#d8e5f3;margin:1em 0 1.25em;text-wrap:pretty}
+a,button{display:inline-flex;align-items:center;justify-content:center;max-width:100%;min-height:48px;
+  border:0;border-radius:12px;padding:.65em 1em;color:#102135;background:#ffce72;
+  font:inherit;line-height:1.3;font-weight:700;text-decoration:none;cursor:pointer}
+form{margin-top:10px}
+button{background:transparent;color:#d8e5f3;font-size:1rem;text-decoration:underline;text-underline-offset:.25em}
+:focus-visible{outline:3px solid #fff;outline-offset:4px}
+small{display:grid;color:#bdcee2;margin-top:12px;font-size:.95rem}
+small span,small::before{grid-area:1/1}
+small::before{content:attr(data-auto);visibility:hidden}
+@media(max-height:420px){h1{font-size:1.625rem}p{margin:.65em 0}form,small{margin-top:6px}}
+</style><main><h1>Chibi Frontier Survival</h1>`;
 function page(res, status, message, button = '') {
   res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
-  res.end('<!DOCTYPE html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Chibi Frontier Survival</title>' +
-    '<style>body{background:#0e1d30;color:#fff7e4;font:18px/1.5 system-ui,sans-serif;margin:0;min-height:100svh;display:grid;place-items:center}main{max-width:26em;padding:28px;text-align:center}h1{font:700 32px Georgia}p{color:#cddaea}a,button{display:inline-block;border:none;background:#ffce72;border-radius:10px;color:#102135;padding:.75em 1.4em;font:inherit;text-decoration:none;font-weight:700;cursor:pointer}</style>' +
-    '<main><h1>Chibi Frontier Survival</h1><p>' + message + '</p>' + button + '</main></html>');
+  res.end(pageHead + '<p>' + message + '</p>' + button + '</main></html>');
 }
 function redirect(res, target, cookies = []) {
   if (cookies.length) res.setHeader('Set-Cookie', cookies);
@@ -83,18 +105,55 @@ function redirect(res, target, cookies = []) {
 function retryLogin(res, message) {
   return page(res, 403, message, '<a href="/login">Başka hesap seç</a>');
 }
-function signedPage(res, message, button) {
+function signedPage(res, message, button, after = '') {
   // no-referrer can turn a form POST's Origin into "null". Keep the strict
   // logout check and allow referrers only on the same origin for these pages.
   res.setHeader('Referrer-Policy', 'same-origin');
-  return page(res, 200, message, button + signOut);
+  return page(res, 200, message, button + signOut + after);
 }
+// Keep one navigation at a time. A header refresh cannot be suspended when
+// someone tabs to logout or starts a form submission on a slow connection.
+const retryScript = `<small role="status" data-auto="Hazır olduğunda oyun otomatik başlayacak."><span>Kontrol etmek için “Tekrar dene”yi seç.</span></small>
+<script>
+(() => {
+  const status = document.querySelector('small span');
+  const retry = document.querySelector('a');
+  let timer, leaving = false;
+  function canRetry() {
+    if (leaving || document.hidden) return false;
+    const paused = document.activeElement?.matches('a,button');
+    const message = !navigator.onLine ? 'Bağlantı bekleniyor.' :
+      paused ? 'Otomatik kontrol duraklatıldı.' : status.parentElement.dataset.auto;
+    if (status.textContent !== message) status.textContent = message;
+    return navigator.onLine && !paused;
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if (canRetry()) timer = setTimeout(() => {
+      if (canRetry()) location.replace(retry.href);
+    }, 3000);
+  }
+  addEventListener('online', schedule);
+  addEventListener('offline', schedule);
+  function leave() { leaving = true; clearTimeout(timer); }
+  document.addEventListener('focusin', schedule);
+  document.addEventListener('focusout', schedule);
+  document.addEventListener('visibilitychange', schedule);
+  document.addEventListener('pointerdown', () => clearTimeout(timer));
+  document.addEventListener('pointerup', schedule);
+  document.addEventListener('pointercancel', schedule);
+  document.addEventListener('submit', leave);
+  retry.addEventListener('click', event => {
+    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) leave();
+  });
+  addEventListener('pagehide', leave);
+  addEventListener('pageshow', () => { leaving = false; schedule(); });
+  schedule();
+})();
+</script>`;
 function waiting(res) {
-  // Health checks must pass before the previous instance releases its database lock.
-  // Only the canonical WebGL path selects the shared save on the client.
-  res.setHeader('Refresh', '3; url=' + gamePath);
-  return signedPage(res, 'Ortak dünya açılıyor. Kayıtlar hazır olduğunda oyun otomatik başlayacak.',
-    '<a href="' + gamePath + '">Tekrar dene</a>');
+  return signedPage(res, 'Dünya hazırlanıyor. İlk açılış biraz sürebilir.',
+    '<a href="' + gamePath + '">Tekrar dene</a>', retryScript);
 }
 function fail(socket, status = '403 Forbidden') {
   socket.end('HTTP/1.1 ' + status + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
