@@ -22,17 +22,29 @@ function check(value) {
 }
 
 // GameSession.ServerDirectory, RealmStore, OnlineProfileStore, AccountStore and clan ownership.
-function allowed(parts) {
-  const [server, realm, file, account] = parts;
-  if (!/^dedicated-[1-9]\d{0,4}$/.test(server) || Number(server.slice(10)) > 65535) return false;
-  if (parts.length === 1) return true;
-  if (!/^[0-9a-f]{64}$/.test(realm)) return false;
-  if (parts.length === 2) return true;
-  if (file === 'accounts') return parts.length === 3 ||
-    (parts.length === 4 && /^[0-9a-f]{32}\.json$/.test(account));
+function entryKind(parts) {
+  const [server, realm, file, child, archived] = parts;
+  if (!/^dedicated-[1-9]\d{0,4}$/.test(server) || Number(server.slice(10)) > 65535) return;
+  if (parts.length === 1) return 'directory';
+  if (!/^[0-9a-f]{64}$/.test(realm)) return;
+  if (parts.length === 2) return 'directory';
+  if (file === 'accounts') {
+    if (parts.length === 3) return 'directory';
+    if (parts.length === 4 && /^[0-9a-f]{32}\.json$/.test(child)) return 'file';
+    return;
+  }
   const world = 'realm-' + realm.slice(0, 16) + '.json';
-  return parts.length === 3 && (file === world || file === world + '.bak' ||
-    /^(?:player-[0-9a-f]{32}\.json(?:\.bak)?|clan-[0-9a-f]{32})$/.test(file));
+  if (file === 'epoch-recovery') {
+    if (parts.length === 3) return 'directory';
+    const pair = /^(0|[1-9]\d{0,9})-to-([1-9]\d{0,9})$/.exec(child);
+    if (!pair || Number(pair[1]) >= Number(pair[2]) || Number(pair[2]) > 2147483647) return;
+    if (parts.length === 4) return 'directory';
+    if (parts.length === 5 && (archived === world ||
+        /^(?:player-[0-9a-f]{32}\.json|clan-[0-9a-f]{32})$/.test(archived))) return 'file';
+    return;
+  }
+  if (parts.length === 3 && (file === world || file === world + '.bak' ||
+      /^(?:player-[0-9a-f]{32}\.json(?:\.bak)?|clan-[0-9a-f]{32})$/.test(file))) return 'file';
 }
 
 async function directory(parent, parts) {
@@ -53,9 +65,15 @@ async function directory(parent, parts) {
 function pack(entries) {
   const data = Buffer.from(JSON.stringify(entries));
   check(data.length <= MAX_PACK);
+  const archives = new Map();
+  for (const [name, value] of entries) {
+    if (name.includes('/epoch-recovery/')) archives.set(name, createHash('sha256').update(value).digest('hex'));
+  }
   return { data, digest: createHash('sha256').update(data).digest('hex'),
-    names: new Set(entries.map(([name]) => name)) };
+    names: new Set(entries.map(([name]) => name)), archives };
 }
+
+class ReplacedDuringScan extends Error {}
 
 async function capture(root) {
   const entries = [];
@@ -66,24 +84,28 @@ async function capture(root) {
     for await (const entry of await fs.opendir(dir)) {
       check(++visited <= MAX_FILES * 4);
       const parts = [...prefix, entry.name];
-      if (!allowed(parts) || entry.isSymbolicLink()) continue;
+      const kind = entryKind(parts);
+      if (!kind || entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
-      if (parts.length < 3 || parts[2] === 'accounts' && parts.length === 3) {
+      if (kind === 'directory') {
         if (entry.isDirectory()) await walk(full, parts);
         continue;
       }
       if (!entry.isFile()) continue;
-      check(entries.length < MAX_FILES);
+      const name = parts.join('/');
+      check(name.length <= 160 && entries.length < MAX_FILES);
       const handle = await fs.open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         const stat = await handle.stat();
+        // A POSIX rename can unlink this descriptor between opendir and fstat.
+        if (stat.nlink === 0) throw new ReplacedDuringScan();
         check(stat.isFile() && stat.nlink === 1 && stat.size > 0 && stat.size <= MAX_FILE);
         bytes += stat.size;
         check(bytes <= MAX_TOTAL);
         const content = Buffer.alloc(stat.size + 1);
         const { bytesRead } = await handle.read(content, 0, content.length, 0);
         check(bytesRead === stat.size);
-        entries.push([parts.join('/'), content.toString('base64', 0, stat.size)]);
+        entries.push([name, content.toString('base64', 0, stat.size)]);
       } finally {
         await handle.close();
       }
@@ -92,6 +114,23 @@ async function capture(root) {
   await walk(root, []);
   entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   return pack(entries);
+}
+
+// During server startup one walk may overlap archive creation and replacement
+// of the active realm. Only publish a changed generation after two equal scans.
+async function settledSnapshot(root, committed) {
+  let previous;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const next = await capture(root);
+      if (next.digest === committed || next.digest === previous || !committed && !next.names.size) return next;
+      previous = next.digest;
+    } catch (error) {
+      if (!(error instanceof ReplacedDuringScan) && error.code !== 'ENOENT') throw error;
+      previous = undefined;
+    }
+  }
+  return null;
 }
 
 async function restore(root, row) {
@@ -109,7 +148,7 @@ async function restore(root, row) {
     check(typeof name === 'string' && name.length <= 160 && name > last);
     last = name;
     const parts = name.split('/');
-    check(allowed(parts) && parts.length >= 3 && parts.at(-1) !== 'accounts');
+    check(entryKind(parts) === 'file');
     check(typeof encoded === 'string' && encoded.length <= 4 * Math.ceil(MAX_FILE / 3));
     const data = Buffer.from(encoded, 'base64');
     total += data.length;
@@ -120,6 +159,13 @@ async function restore(root, row) {
   // from a failed previous process instead of re-uploading them on the first tick.
   const prior = await capture(root);
   if (prior.digest === row.digest) return prior;
+  // Do not overwrite a conflicting recovery copy, even when the current realm
+  // would normally be replaced by the authoritative snapshot.
+  for (const [name, digest] of prior.archives) {
+    if (files.has(name))
+      check(createHash('sha256').update(files.get(name).toString('base64')).digest('hex') === digest);
+  }
+  const targets = new Map();
   for (const [name, data] of files) {
     const parts = name.split('/');
     const leaf = parts.pop();
@@ -128,6 +174,9 @@ async function restore(root, row) {
       if (err.code !== 'ENOENT') throw err;
     });
     check(!existing || existing.isFile() && existing.nlink === 1);
+    targets.set(dest, data);
+  }
+  for (const [dest, data] of targets) {
     const temp = dest + '.' + randomUUID() + '.tmp';
     await fs.writeFile(temp, data, { flag: 'wx', mode: 0o600 });
     await fs.rename(temp, dest);
@@ -146,10 +195,11 @@ async function restore(root, row) {
 // A failed session never reconnects in place. Restart Unity only after a fresh open().
 async function open(profileHome, connectionString, runtime = {}) {
   let client, timer, busy, stopping, closing, digest;
-  let names = new Set();
+  let names = new Set(), archives = new Map();
   let failed = false, verifiedAt = 0;
   let reportedSave = false;
-  const includesProfile = () => Array.from(names).some(name => /\/player-[0-9a-f]{32}\.json$/.test(name));
+  const includesProfile = () => Array.from(names).some(name =>
+    name.split('/').length === 3 && /\/player-[0-9a-f]{32}\.json$/.test(name));
 
   function close() {
     return closing ??= Promise.resolve().then(() => client?.end()).catch(() => {});
@@ -203,17 +253,21 @@ async function open(profileHome, connectionString, runtime = {}) {
     if (rows.length) {
       const restored = await restore(root, rows[0]);
       names = restored.names;
+      archives = restored.archives;
       digest = restored.digest;
     }
     await verify();
     if (includesProfile()) console.log('Game save restored.');
 
-    async function flush() {
+    async function flush(final = false) {
       await verify();
-      const snapshot = await capture(root);
+      const snapshot = await settledSnapshot(root, digest);
+      // A busy tick can defer. Shutdown runs after the game stops and must finish cleanly.
+      if (!snapshot) { check(!final); return; }
       if (snapshot.digest === digest || !digest && !snapshot.names.size) return;
       // Unity replaces files atomically. It does not delete accounts or saves.
       for (const name of names) check(snapshot.names.has(name));
+      for (const [name, hash] of archives) check(snapshot.archives.get(name) === hash);
       const payload = await gzip(snapshot.data);
       check(payload.length <= MAX_PACK && !failed);
       await client.query('BEGIN');
@@ -229,6 +283,7 @@ async function open(profileHome, connectionString, runtime = {}) {
         await client.query('COMMIT');
         digest = snapshot.digest;
         names = snapshot.names;
+        archives = snapshot.archives;
         if (!reportedSave && includesProfile()) {
           reportedSave = true;
           console.log('First game save committed.');
@@ -252,7 +307,7 @@ async function open(profileHome, connectionString, runtime = {}) {
           try {
             await busy;
             check(!failed);
-            await flush();
+            await flush(true);
             check(!failed);
           } catch {
             failed = true;

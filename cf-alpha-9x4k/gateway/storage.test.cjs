@@ -208,3 +208,205 @@ test('never traverses a linked realm for capture or restore', async t => {
   assert.equal(await other.read(player), '{}');
   assert.equal(db.owner, null);
 });
+
+const archive = scope + 'epoch-recovery/0-to-1/';
+const recovery = name => archive + name.slice(scope.length);
+const encoded = value => Buffer.from(value).toString('base64');
+
+test('reads a legacy snapshot and restores unchanged live files plus exact previous realm, profile and claim', async t => {
+  const old = new Map([[account, 'account'], [clan, id], [player, '{"gold":70}'], [realm, '{"resetEpoch":0}']]);
+  const db = { row: snapshot([...old].map(([name, value]) => [name, encoded(value)])) };
+  const src = await location(t), dest = await location(t), driver = session(db);
+  const first = await open(src.home, url, driver);
+  for (const [file, value] of old) assert.equal(await src.read(file), value);
+  await driver.tick();
+  assert.equal(db.commits, undefined);
+  const files = new Map(old);
+  for (const f of [realm, player, clan]) files.set(recovery(f), old.get(f));
+  files.set(realm, '{"resetEpoch":1}');
+  files.set(player, '{"gold":3}');
+  files.set(realm + '.bak', '{"resetEpoch":1}');
+  files.set(player + '.bak', '{"gold":1}');
+  files.set(scope + 'clan-' + 'd'.repeat(32), 'new-owner');
+  for (const [file, value] of files) await src.write(file, value);
+  for (const name of ['accounts/' + id + '.json', id + '.json', 'player-' + id + '.json.bak',
+    'player-' + id + '.json.tmp', 'clan-' + id + '.reset.tmp', 'realm-' + 'e'.repeat(16) + '.json',
+    'nested/' + path.basename(player), 'random.txt']) await src.write(archive + name, 'ignore');
+  for (const pair of ['00-to-1', '0-to-01', '2-to-2', '3-to-1', '0-to-2147483648', '1-to-2-extra'])
+    await src.write(scope + 'epoch-recovery/' + pair + '/' + path.basename(player), 'ignore');
+  await first.stop();
+  const saved = JSON.parse(gunzipSync(db.row.payload));
+  assert.deepEqual(saved.map(([key]) => key), [...files.keys()].sort());
+  const second = await open(dest.home, url, session(db));
+  for (const [file, value] of files) assert.equal(await dest.read(file), value);
+  assert.equal(await dest.read(recovery(player)), '{"gold":70}');
+  assert.equal(await dest.read(player), '{"gold":3}');
+  await second.stop();
+  assert.equal(db.commits, 1);
+});
+
+test('rejects recovery directories as files, cross-realm names, traversal and unbounded epochs before restore', async t => {
+  const loc = await location(t);
+  const leaf = path.basename(player);
+  const invalid = ['epoch-recovery', 'epoch-recovery/0-to-1', 'epoch-recovery/0-to-1/accounts/' + id + '.json',
+    'epoch-recovery/0-to-1/../' + leaf, 'epoch-recovery/1-to-2/..\\' + leaf, 'epoch-recovery/0-to-1/' + leaf + '/x',
+    'epoch-recovery/0-to-1/' + leaf + '.tmp', 'epoch-recovery/0-to-1/' + path.basename(realm) + '.bak',
+    'epoch-recovery/0-to-1/realm-' + 'd'.repeat(16) + '.json', 'epoch-recovery/0-to-1/clan-' + id + '.bak',
+    ...['-1-to-0', '01-to-2', '1-to-01', '0-to-0', '2-to-1', '1-to-2147483648', '2147483646-to-2147483647']
+      .map(pair => 'epoch-recovery/' + pair + '/' + leaf)];
+  for (const name of invalid) {
+    const db = { row: snapshot([[account, encoded('must stay untouched')], [scope + name, encoded('invalid')]]) };
+    await assert.rejects(open(loc.home, url, session(db)), { message: 'Profile storage unavailable' });
+    await assert.rejects(loc.read(account), { code: 'ENOENT' });
+    assert.equal(db.owner, null);
+  }
+});
+
+test('refuses linked recovery folders and keeps the target untouched during capture and restore', async t => {
+  const src = await location(t), elsewhere = await location(t), db = {};
+  const target = path.dirname(path.join(elsewhere.root, player));
+  const link = path.dirname(path.join(src.root, recovery(player)));
+  await elsewhere.write(player, 'outside');
+  await fs.mkdir(path.dirname(link), { recursive: true });
+  await fs.symlink(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+  const store = await open(src.home, url, session(db));
+  await store.stop();
+  assert.equal(db.row, undefined);
+  db.row = snapshot([[recovery(player), encoded('must not arrive')]]);
+  await assert.rejects(open(src.home, url, session(db)), { message: 'Profile storage unavailable' });
+  assert.equal(await elsewhere.read(player), 'outside');
+});
+
+test('a reset racing the first scan cannot commit a mixture of old and new files', async t => {
+  const src = await location(t), db = {}, driver = session(db);
+  const store = await open(src.home, url, driver);
+  await src.write(realm, 'old-realm');
+  await src.write(player, 'old-profile');
+  const original = fs.open;
+  let raced = false;
+  const hook = t.mock.method(fs, 'open', async (file, ...args) => {
+    const handle = await original(file, ...args);
+    if (!raced && file === path.join(src.root, realm)) {
+      raced = true;
+      // Windows disallows replacing a file still held open. Swap it between files
+      // in the same scan, after the old bytes have already entered the snapshot.
+      const close = handle.close.bind(handle);
+      handle.close = async () => {
+        await close();
+        await src.write(recovery(realm), 'old-realm');
+        await src.write(recovery(player), 'old-profile');
+        for (const [name, value] of [[realm, 'new-realm'], [player, 'new-profile']]) {
+          await src.write(name + '.tmp', value);
+          await fs.rename(path.join(src.root, name + '.tmp'), path.join(src.root, name));
+        }
+      };
+    }
+    return handle;
+  });
+  await driver.tick();
+  hook.mock.restore();
+  assert.ok(raced);
+  assert.equal(store.healthy(), true);
+  await store.stop();
+  assert.equal(db.commits, 1);
+  const saved = new Map(JSON.parse(gunzipSync(db.row.payload)));
+  assert.equal(saved.get(realm), encoded('new-realm'));
+  assert.equal(saved.get(player), encoded('new-profile'));
+  assert.equal(saved.get(recovery(realm)), encoded('old-realm'));
+  assert.equal(saved.get(recovery(player)), encoded('old-profile'));
+});
+
+test('a previously captured archive cannot silently disappear from the next snapshot', async t => {
+  const src = await location(t), db = {}, driver = session(db);
+  const store = await open(src.home, url, driver);
+  await src.write(recovery(player), 'original');
+  await driver.tick();
+  const saved = db.row.digest;
+  await fs.unlink(path.join(src.root, recovery(player)));
+  await src.write(player, 'post-reset');
+  await driver.tick();
+  assert.equal(store.healthy(), false);
+  await assert.rejects(store.stop(), { message: 'Profile snapshot could not be saved' });
+  assert.equal(db.row.digest, saved);
+  assert.equal(db.commits, 1);
+});
+
+test('rejects rewriting an archived generation in either direction', async t => {
+  const src = await location(t), db = {}, driver = session(db);
+  const store = await open(src.home, url, driver);
+  await src.write(recovery(player), 'original');
+  await src.write(account, 'active');
+  await driver.tick();
+  const saved = db.row.digest;
+  await src.write(recovery(player), 'conflict');
+  await driver.tick();
+  await assert.rejects(store.stop(), { message: 'Profile snapshot could not be saved' });
+  assert.equal(db.row.digest, saved);
+  assert.equal(db.commits, 1);
+  await src.write(account, 'do not overwrite');
+  await assert.rejects(open(src.home, url, session(db)), { message: 'Profile storage unavailable' });
+  assert.equal(await src.read(recovery(player)), 'conflict');
+  assert.equal(await src.read(account), 'do not overwrite');
+});
+
+test('recovery entries share existing byte ceilings and cannot be hard links', async t => {
+  const src = await location(t), db = {};
+  await src.write(player, 'live');
+  const file = recovery(player);
+  const dest = path.join(src.root, file);
+  await fs.mkdir(path.dirname(dest), { recursive: true });
+  await fs.link(path.join(src.root, player), dest);
+  const store = await open(src.home, url, session(db));
+  await assert.rejects(store.stop(), { message: 'Profile snapshot could not be saved' });
+  assert.equal(db.row, undefined);
+  await fs.unlink(dest);
+  await src.write(file, Buffer.alloc((2 << 20) + 1));
+  const large = await open(src.home, url, session(db));
+  await assert.rejects(large.stop(), { message: 'Profile snapshot could not be saved' });
+  assert.equal(db.row, undefined);
+});
+
+test('an unstable startup scan defers the tick, then captures the stable state on shutdown', async t => {
+  const src = await location(t), db = {}, driver = session(db);
+  const store = await open(src.home, url, driver);
+  await src.write(player, 'before');
+  const original = fs.open;
+  let reads = 0;
+  const hook = t.mock.method(fs, 'open', async (file, ...args) => {
+    if (file === path.join(src.root, player)) await src.write(player, 'state-' + (++reads));
+    return original(file, ...args);
+  });
+  await driver.tick();
+  hook.mock.restore();
+  assert.ok(reads >= 2);
+  assert.equal(db.row, undefined);
+  assert.ok(store.healthy());
+  await src.write(player, 'settled');
+  await store.stop();
+  assert.equal(db.commits, 1);
+  assert.equal(new Map(JSON.parse(gunzipSync(db.row.payload))).get(player), encoded('settled'));
+});
+
+test('a transient rename gap is retried without accepting a missing record', async t => {
+  const src = await location(t), db = {}, driver = session(db);
+  const store = await open(src.home, url, driver);
+  await src.write(recovery(realm), 'archive');
+  await src.write(realm, 'new');
+  const original = fs.open;
+  let raced = false;
+  const hook = t.mock.method(fs, 'open', async (file, ...args) => {
+    if (file === path.join(src.root, realm) && !raced) {
+      raced = true;
+      const error = new Error('file replaced');
+      error.code = 'ENOENT';
+      throw error;
+    }
+    return original(file, ...args);
+  });
+  await driver.tick();
+  hook.mock.restore();
+  assert.ok(raced && store.healthy());
+  assert.equal(db.commits, 1);
+  assert.equal(new Map(JSON.parse(gunzipSync(db.row.payload))).get(recovery(realm)), encoded('archive'));
+  await store.stop();
+});
