@@ -3,7 +3,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes, createHash, createHmac, createDecipheriv } = require('node:crypto');
-const { gunzipSync } = require('node:zlib');
+const gunzip = require('node:util').promisify(require('node:zlib').gunzip);
 const world = require('./world.cjs');
 const storage = require('./storage.cjs');
 const { prepareRelease } = require('./release-key.cjs');
@@ -41,6 +41,25 @@ function cookie(name, value, seconds) {
 }
 function readCookie(req, name) {
   return (req.headers.cookie || '').split(/;\s*/).find(part => part.startsWith(name + '='))?.slice(name.length + 1);
+}
+// Keep identity as the fallback unless explicitly excluded. A named coding
+// overrides the wildcard, even when the named quality is zero.
+function assetEncoding(header = '') {
+  const weights = new Map();
+  for (const item of header.split(',')) {
+    const [name, ...params] = item.trim().toLowerCase().split(';');
+    const coding = name.trim();
+    if (!['gzip', 'x-gzip', 'identity', '*'].includes(coding)) continue;
+    const q = params.join(';').trim().match(/^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/);
+    const weight = params.length ? Number(q?.[1] ?? 0) : 1;
+    const key = coding === 'x-gzip' ? 'gzip' : coding;
+    weights.set(key, Math.min(weights.get(key) ?? 1, weight));
+  }
+  const gzip = weights.get('gzip') ?? weights.get('*') ?? 0;
+  const identity = weights.get('identity');
+  if (gzip > 0 && gzip >= (identity ?? 0)) return 'gzip';
+  if (identity === 0 || identity === undefined && weights.get('*') === 0) return null;
+  return 'identity';
 }
 function openAsset(name, key) {
   if (!files.has(name)) throw new Error('Unexpected asset');
@@ -127,9 +146,12 @@ function playerId(identityKey, user) {
 function createGateway(config, request = fetch, runtime = {}) {
   const isOnline = runtime.online ?? online;
   const readAsset = runtime.openAsset ?? openAsset;
+  const unpack = runtime.gunzip ?? gunzip;
   const { origin, clientId, clientSecret, identityKey, releaseKey, users } = config;
   const sessions = new Map();
   const signins = new Map();
+  // Share only concurrent inflations of the same authenticated asset.
+  const inflating = new Map();
   const callback = origin + '/github/callback';
   const ready = !!(clientId && clientSecret && users.size === 2 &&
     Buffer.isBuffer(identityKey) && identityKey.length === 32 &&
@@ -233,10 +255,24 @@ function createGateway(config, request = fetch, runtime = {}) {
       res.writeHead(503, { 'Retry-After': '3' });
       return res.end();
     }
-    let data = readAsset(name, releaseKey);
+    const encoding = assetEncoding(req.headers['accept-encoding']);
+    if (!encoding) {
+      res.writeHead(406, { Vary: 'Accept-Encoding' });
+      return res.end();
+    }
     const headers = { 'Content-Type': files.get(name), Vary: 'Accept-Encoding' };
-    if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) headers['Content-Encoding'] = 'gzip';
-    else data = gunzipSync(data);
+    let data;
+    if (encoding === 'gzip') {
+      headers['Content-Encoding'] = 'gzip';
+      data = readAsset(name, releaseKey);
+    } else {
+      if (!inflating.has(name)) {
+        inflating.set(name, unpack(readAsset(name, releaseKey)).finally(() => inflating.delete(name)));
+      }
+      data = await inflating.get(name);
+      if (res.destroyed) return;
+      if (authenticated(req) !== session) { res.writeHead(403); return res.end(); }
+    }
     headers['Content-Length'] = data.length;
     res.writeHead(200, headers);
     res.end(req.method === 'HEAD' ? undefined : data);

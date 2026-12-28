@@ -3,12 +3,12 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const {randomBytes, generateKeyPairSync, publicEncrypt, createCipheriv, createHash, createHmac} = require('node:crypto');
-const {gzipSync} = require('node:zlib');
+const {gzipSync, gunzipSync} = require('node:zlib');
 const {createGateway, createWatchdog, loadRelease, playerId} = require('./gateway.cjs');
 const world = require('./world.cjs');
 const {once} = require('node:events');
 
-async function fixture(t, enabled=true, online) {
+async function fixture(t, enabled=true, online, gunzip) {
   const origin = 'https://preview.test';
   let user = '1', calls = 0, live = false;
   const assets = [];
@@ -24,6 +24,7 @@ async function fixture(t, enabled=true, online) {
       return Response.json({id:user});
     }, {
       online: online ?? (() => live),
+      gunzip,
       openAsset(name, key) {
         assert.ok(key === releaseKey);
         assets.push(name);
@@ -36,10 +37,13 @@ async function fixture(t, enabled=true, online) {
     return new Promise((resolve,reject)=>{
       const req=http.request({hostname:'127.0.0.1', port:server.address().port,path,method,
         headers:{host:'preview.test',cookie,...headers}}, res=>{
-          res.body = '';
-          res.setEncoding('utf8');
-          res.on('data', chunk => { res.body += chunk; });
-          res.on('end',()=>resolve(res));
+          const chunks = [];
+          res.on('data', chunk => chunks.push(chunk));
+          res.on('end',()=>{
+            res.bytes = Buffer.concat(chunks);
+            res.body = res.bytes.toString('utf8');
+            resolve(res);
+          });
       });
       req.on('error',reject);
       req.once('upgrade',(res,socket)=>{ socket.destroy(); resolve(res); });
@@ -60,6 +64,76 @@ async function fixture(t, enabled=true, online) {
   }
   return {get,start,setUser:id=>{user=id;},calls:()=>calls,assets,setLive:value=>{live=value;}};
 }
+test('asset encoding honors exclusions, quality, wildcards and HEAD metadata', async t => {
+  const f = await fixture(t);
+  const session = (await f.get(...await f.start())).headers['set-cookie'][1].split(';')[0];
+  f.setLive(true);
+  const path = '/play/online/Build/ui-web.wasm';
+  for (const [value, gzip] of [
+    ['gzip;q=0', false], ['br, gzip;q=0.000, *;q=1', false], ['x-not-gzip', false],
+    ['gzip;q=0.1, identity;q=0.8', false], ['br', false], ['', false], [undefined, false],
+    ['gzip', true], ['br, GZip ; Q=0.7', true], ['*;q=0.5', true],
+    ['identity;q=0, gzip;q=0.1', true], ['*;q=0, identity', false],
+  ]) {
+    const headers = value === undefined ? {} : {'Accept-Encoding': value};
+    const get = await f.get(path, session, headers);
+    const head = await f.get(path, session, headers, 'HEAD');
+    for (const res of [get, head]) {
+      assert.equal(res.statusCode, 200, value);
+      assert.equal(res.headers['content-encoding'], gzip ? 'gzip' : undefined, value);
+      assert.equal(Number(res.headers['content-length']), get.bytes.length);
+      assert.equal(res.headers['content-type'], 'application/wasm');
+      assert.equal(res.headers.vary, 'Accept-Encoding');
+      assert.equal(res.headers['cache-control'], 'private, no-store');
+    }
+    assert.equal(head.bytes.length, 0);
+    assert.equal((gzip ? gunzipSync(get.bytes) : get.bytes).toString(), 'asset Build/ui-web.wasm');
+  }
+});
+
+test('asset encoding negotiation follows access and readiness, before opening a file', async t => {
+  const f = await fixture(t);
+  const login = async () => (await f.get(...await f.start())).headers['set-cookie'][1].split(';')[0];
+  const old = await login(), session = await login();
+  const path = '/play/online/Build/ui-web.data';
+  for (const method of ['HEAD','GET']) {
+    f.setLive(false);
+    const get = (cookie, value = '*;q=0') => f.get(path, cookie, {'Accept-Encoding':value}, method);
+    assert.equal((await get('')).statusCode, 403);
+    assert.equal((await get(old)).statusCode, 403);
+    assert.equal((await get(session)).statusCode, 503);
+    f.setLive(true);
+    for (const value of ['*;q=0', 'gzip;q=0, identity;q=0', 'br, identity;q=0']) {
+      const res = await get(session, value);
+      assert.equal(res.statusCode, 406);
+      assert.equal(res.headers.vary, 'Accept-Encoding');
+      assert.equal(res.bytes.length, 0);
+    }
+  }
+  assert.deepEqual(f.assets, []);
+});
+
+test('asset encoding rechecks logout after inflation and never caches the reply', {timeout: 5000}, async t => {
+  const began = Promise.withResolvers(), resume = Promise.withResolvers();
+  const f = await fixture(t, true, () => true, async bytes => {
+    began.resolve();
+    await resume.promise;
+    return gunzipSync(bytes);
+  });
+  const login = async () => (await f.get(...await f.start())).headers['set-cookie'][1].split(';')[0];
+  const path = '/play/online/Build/ui-web.data';
+  const first = await login();
+  const pending = f.get(path, first);
+  await began.promise;
+  await f.get('/logout', first, {origin:'https://preview.test'}, 'POST');
+  resume.resolve();
+  const denied = await pending;
+  assert.equal(denied.statusCode, 403);
+  assert.equal(denied.bytes.length, 0);
+  assert.equal((await f.get(path, await login())).body, 'asset Build/ui-web.data');
+  assert.deepEqual(f.assets, ['Build/ui-web.data','Build/ui-web.data']);
+});
+
 test('unconfigured instance remains closed',async t=>{
   const {get}=await fixture(t,false);
   assert.equal((await get('/healthz')).statusCode,200);

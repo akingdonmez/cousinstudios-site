@@ -16,3 +16,7 @@ Yerel testler için `node --test gateway.test.cjs storage.test.cjs` çalıştır
 4. Kontrol başarısızsa yeni yazıcıyı durdur. Önceki sürüm ve eşleşen yedekleri temiz bir hedefte doğrula. Yalnız tek yazıcıyla devam et. Arşiv çakışmasında iki kopyayı da koru.
 
 Yerel prova için `node --test --test-name-pattern="cold restore" storage.test.cjs` çalıştırılır.
+
+## Dosya aktarımı
+
+Oyun dosyaları için GET ve HEAD aynı sıkıştırma tercihini izler. Gzip kapalıysa düz içerik, iki biçim de reddedilmişse dosya açılmadan 406 döner. Eşzamanlı istekler aynı dosyanın açılmasını paylaşabilir. Sonuç önbelleğe alınmaz. Yerel kontrol için `node --test --test-name-pattern="asset encoding" gateway.test.cjs` çalıştırılır.
