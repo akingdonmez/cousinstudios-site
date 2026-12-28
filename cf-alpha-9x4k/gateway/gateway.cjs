@@ -8,7 +8,18 @@ const world = require('./world.cjs');
 const storage = require('./storage.cjs');
 const { prepareRelease } = require('./release-key.cjs');
 let saves;
-const online = () => Boolean(saves?.healthy() && world.isReady());
+const online = async () => Boolean(saves?.healthy() && await world.isReady() && saves.healthy());
+
+// Refuse new entries immediately on a missed probe. Give a live process time
+// to reopen Mirror, but never wait for a lost storage lease or an exited child.
+function createWatchdog(store, game, shutdown) {
+  let misses = 0;
+  return async () => {
+    if (store.shouldStop() || !game.isRunning()) return shutdown(1);
+    if (await game.isReady()) misses = 0;
+    else if (++misses >= 10) return shutdown(1);
+  };
+}
 
 const files = new Map([
   ['index.html', 'text/html; charset=utf-8'],
@@ -203,7 +214,9 @@ function createGateway(config, request = fetch, runtime = {}) {
     const session = authenticated(req);
     if (url.pathname === '/') {
       if (!session) return page(res, 200, 'Yalnızca davetli oyuncular katılabilir.', '<a href="/login">GitHub ile giriş yap</a>');
-      if (!isOnline()) return waiting(res);
+      const available = await isOnline();
+      if (authenticated(req) !== session) return redirect(res, '/');
+      if (!available) return waiting(res);
       return signedPage(res, 'Ortak dünya hazır.', '<a href="' + gamePath + '">Oyunu aç</a>');
     }
     const entry = entryPaths.has(url.pathname);
@@ -213,7 +226,9 @@ function createGateway(config, request = fetch, runtime = {}) {
     if (entry && url.pathname !== gamePath) return redirect(res, gamePath);
     const name = entry ? 'index.html' : url.pathname.startsWith(gamePath) && url.pathname.slice(gamePath.length);
     if (!files.has(name)) {res.writeHead(404); return res.end();}
-    if (!isOnline()) {
+    const available = await isOnline();
+    if (authenticated(req) !== session) { res.writeHead(403); return res.end(); }
+    if (!available) {
       if (entry) return waiting(res);
       res.writeHead(503, { 'Retry-After': '3' });
       return res.end();
@@ -233,13 +248,19 @@ function createGateway(config, request = fetch, runtime = {}) {
       page(res, 502, 'Bağlantı kurulamadı.', '<a href="/">Tekrar dene</a>');
     });
   });
-  server.on('upgrade', (req, socket, head) => {
+  async function upgrade(req, socket, head) {
     socket.on('error', () => socket.destroy());
     const session = authenticated(req);
     if (!ready || !session || req.method !== 'GET' || !trustedHost(req) || req.url !== '/' || req.headers.origin !== origin)
       return fail(socket);
-    if (!isOnline()) return fail(socket, '503 Service Unavailable');
+    const available = await isOnline();
+    if (socket.destroyed) return;
+    if (authenticated(req) !== session) return fail(socket);
+    if (!available) return fail(socket, '503 Service Unavailable');
     connectGame(req, socket, head, session);
+  }
+  server.on('upgrade', (req, socket, head) => {
+    upgrade(req, socket, head).catch(() => socket.destroy());
   });
   server.on('close', () => clearInterval(cleanup));
   return server;
@@ -274,7 +295,8 @@ async function main() {
     console.log('Save storage ready.');
     if (!await world.start(releaseKey)) throw Error('No server');
     console.log('Private world ready.');
-    setInterval(() => { if (!online()) void shutdown(1); }, 3000).unref();
+    const check = createWatchdog(saves, world, shutdown);
+    setInterval(() => { check().catch(() => shutdown(1)); }, 3000).unref();
   }
   boot().catch(() => { console.error('Private world unavailable.'); void shutdown(1); });
   process.on('SIGTERM', () => void shutdown(0));
@@ -283,4 +305,4 @@ if (require.main === module) main().catch(() => {
   console.error('Gateway configuration or release invalid.');
   process.exitCode = 1;
 });
-module.exports = { createGateway, openAsset, loadRelease, playerId };
+module.exports = { createGateway, createWatchdog, openAsset, loadRelease, playerId };

@@ -4,9 +4,11 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const {randomBytes, generateKeyPairSync, publicEncrypt, createCipheriv, createHash, createHmac} = require('node:crypto');
 const {gzipSync} = require('node:zlib');
-const {createGateway, loadRelease, playerId} = require('./gateway.cjs');
+const {createGateway, createWatchdog, loadRelease, playerId} = require('./gateway.cjs');
+const world = require('./world.cjs');
+const {once} = require('node:events');
 
-async function fixture(t, enabled=true) {
+async function fixture(t, enabled=true, online) {
   const origin = 'https://preview.test';
   let user = '1', calls = 0, live = false;
   const assets = [];
@@ -21,7 +23,7 @@ async function fixture(t, enabled=true) {
       assert.equal(url, 'https://api.github.com/user');
       return Response.json({id:user});
     }, {
-      online: () => live,
+      online: online ?? (() => live),
       openAsset(name, key) {
         assert.ok(key === releaseKey);
         assets.push(name);
@@ -40,6 +42,7 @@ async function fixture(t, enabled=true) {
           res.on('end',()=>resolve(res));
       });
       req.on('error',reject);
+      req.once('upgrade',(res,socket)=>{ socket.destroy(); resolve(res); });
       req.end();
     });
   }
@@ -172,6 +175,96 @@ test('cold start waits for both storage and Unity, then opens only the online en
   assert.deepEqual(f.assets,['index.html','Build/ui-web.wasm']);
   assert.match((await f.get('/',session)).body,/href="\/play\/online\/"/);
 });
+const ws = {origin:'https://preview.test', Upgrade:'websocket', Connection:'Upgrade',
+  'Sec-WebSocket-Version':'13', 'Sec-WebSocket-Key':randomBytes(16).toString('base64')};
+
+test('a running child loses and regains its listener without stale entry or upgrade', {timeout: 5000}, async t => {
+  const mirror = http.createServer();
+  let upgrades = 0;
+  mirror.on('upgrade', (req, socket) => {
+    upgrades++;
+    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] +
+      '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.end('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+      'Sec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  });
+  const listen = async port => {
+    mirror.listen(port, '127.0.0.1');
+    await once(mirror, 'listening');
+  };
+  await listen(0);
+  const original = world.port;
+  world.port = mirror.address().port;
+  t.after(() => { world.port = original; mirror.close(); });
+  const run = {started: true, controller: new AbortController()};
+  const probe = () => world.isReady(run, world.port);
+  const f = await fixture(t, true, probe);
+  const login = async () => (await f.get(...await f.start())).headers['set-cookie'][1].split(';')[0];
+  const first = await login();
+  assert.equal((await f.get('/play/online/', first)).body, 'asset index.html');
+  await new Promise(resolve => mirror.close(resolve));
+  assert.equal(world.isRunning(run), true);
+  assert.equal(await probe(), false);
+  assert.equal((await f.get('/', first)).headers.refresh, '3; url=/play/online/');
+  assert.equal((await f.get('/', first, ws)).statusCode, 503);
+  const second = await login();
+  assert.equal((await f.get('/play/online/', first)).statusCode, 403);
+  assert.equal((await f.get('/play/online/', second)).headers.refresh, '3; url=/play/online/');
+  assert.equal((await f.get('/play/online/Build/ui-web.wasm', second)).statusCode, 503);
+  assert.equal((await f.get('/healthz')).body, 'ok');
+  assert.deepEqual(f.assets, ['index.html']);
+  assert.equal(upgrades, 0);
+  await listen(world.port);
+  assert.equal((await f.get('/play/online/', second)).body, 'asset index.html');
+  assert.equal((await f.get('/', second, ws)).statusCode, 101);
+  assert.equal(upgrades, 1);
+  const pending = probe();
+  run.controller.abort();
+  assert.equal(await pending, false);
+});
+
+test('a logout while probing prevents pending assets and socket upgrades', {timeout: 5000}, async t => {
+  const original = world.port;
+  world.port = -1; // No upstream connection is permitted in this test.
+  t.after(() => { world.port = original; });
+  const started = Promise.withResolvers(), result = Promise.withResolvers();
+  let calls = 0;
+  const f = await fixture(t, true, () => {
+    if (++calls === 2) started.resolve();
+    return result.promise;
+  });
+  const login = await f.get(...await f.start());
+  const session = login.headers['set-cookie'][1].split(';')[0];
+  const pending = Promise.all([f.get('/play/online/', session), f.get('/', session, ws)]);
+  await started.promise;
+  await f.get('/logout', session, {origin:ws.origin}, 'POST');
+  result.resolve(true);
+  assert.deepEqual((await pending).map(r => r.statusCode), [403, 403]);
+  assert.deepEqual(f.assets, []);
+});
+
+test('watchdog tolerates transient listener loss but drains on sustained outage or lease loss', async () => {
+  let ready = false, running = true, drain = false;
+  const exits = [];
+  const check = createWatchdog({shouldStop: () => drain},
+    {isRunning: () => running, isReady: async () => ready}, code => exits.push(code));
+  for (let i = 0; i < 9; i++) await check();
+  ready = true;
+  await check();
+  ready = false;
+  for (let i = 0; i < 9; i++) await check();
+  assert.deepEqual(exits, []);
+  await check();
+  assert.deepEqual(exits, [1]);
+  ready = true;
+  drain = true;
+  await check();
+  drain = false;
+  running = false;
+  await check();
+  assert.deepEqual(exits, [1, 1, 1]);
+});
+
 test('bookmarks use the canonical online path, expired browser sessions can sign in again',async t=>{
   const f=await fixture(t);
   const callback=await f.get(...await f.start());

@@ -148,9 +148,9 @@ async function extract(archive, dir, signal) {
   await pipeline(fs.createReadStream(archive), createGunzip({ chunkSize: 65536 }), readTar, { signal });
 }
 
-function listening() {
+function listening(targetPort = port) {
   return new Promise(resolve => {
-    const socket = net.createConnection({ host: '127.0.0.1', port });
+    const socket = net.createConnection({ host: '127.0.0.1', port: targetPort });
     const done = ok => { socket.destroy(); resolve(ok); };
     socket.setTimeout(750, () => done(false));
     socket.once('error', () => done(false));
@@ -182,10 +182,10 @@ async function launch(run, key) {
     env: { HOME: profileHome, XDG_CONFIG_HOME: config, XDG_CACHE_HOME: path.join(run.dir, '.cache'),
       TMPDIR: run.dir, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', LD_LIBRARY_PATH: run.dir },
   });
-  child.on('error', () => { run.ready = false; });
+  child.on('error', () => { run.started = false; });
   run.closed = new Promise(resolve => child.once('close', () => {
     run.exited = true;
-    run.ready = false;
+    run.started = false;
     resolve();
     if (run === current) void stop().catch(() => {});
   }));
@@ -193,7 +193,7 @@ async function launch(run, key) {
   while (!run.exited && Date.now() < deadline) {
     signal.throwIfAborted();
     if (await listening() && !run.exited && !signal.aborted) {
-      run.ready = true;
+      run.started = true;
       return true;
     }
     await delay(300, undefined, { signal });
@@ -208,7 +208,7 @@ async function start(keyBuffer) {
   }
   if (!fs.existsSync(bundle)) return false;
   verify(fs.lstatSync(bundle).isDirectory());
-  const run = current = { controller: new AbortController(), ready: false };
+  const run = current = { controller: new AbortController(), started: false };
   run.launching = launch(run, keyBuffer);
   try { return await run.launching; }
   catch (err) {
@@ -217,15 +217,23 @@ async function start(keyBuffer) {
   }
 }
 
-function isReady() {
-  return current?.ready === true;
+function isRunning(run = current) {
+  return run?.started === true && !run.exited && !run.controller.signal.aborted;
+}
+
+// The process can outlive its Mirror listener. Share concurrent probes only,
+// never a previous result. Shutdown must win even over a successful connect.
+async function isReady(run = current, targetPort = port) {
+  if (!isRunning(run)) return false;
+  run.probe ??= listening(targetPort).finally(() => { run.probe = null; });
+  return await run.probe && isRunning(run);
 }
 
 async function stop() {
   const run = current;
   if (!run) return;
   if (run.shutdown) return run.shutdown;
-  run.ready = false;
+  run.started = false;
   run.controller.abort();
   run.shutdown = (async () => {
     try {
@@ -243,4 +251,4 @@ async function stop() {
   return run.shutdown;
 }
 
-module.exports = { start, stop, isReady, port, profileHome };
+module.exports = { start, stop, isRunning, isReady, port, profileHome };

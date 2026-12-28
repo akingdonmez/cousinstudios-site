@@ -11,6 +11,8 @@ const gunzip = promisify(require('node:zlib').gunzip);
 
 const MAX_FILES = 4096, MAX_FILE = 2 << 20, MAX_TOTAL = 16 << 20, MAX_PACK = 24 << 20;
 const INTERVAL = 10_000;
+// Count inconclusive ticks, not the age of an unchanged, verified snapshot.
+const PAUSE_AFTER = 3, DRAIN_AFTER = 6;
 const LOCK = [1128809026, 1]; // Dedicated session, two int keys (pg_locks.objsubid = 2).
 const OWNED = `SELECT EXISTS (
   SELECT FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid()
@@ -118,12 +120,14 @@ async function capture(root) {
 
 // During server startup one walk may overlap archive creation and replacement
 // of the active realm. Only publish a changed generation after two equal scans.
-async function settledSnapshot(root, committed) {
+async function settledSnapshot(root, committed, confirm) {
   let previous;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const next = await capture(root);
-      if (next.digest === committed || next.digest === previous || !committed && !next.names.size) return next;
+      // A single unchanged scan is sufficient only outside a known race.
+      if (next.digest === previous ||
+          (!confirm && !attempt && (next.digest === committed || !committed && !next.names.size))) return next;
       previous = next.digest;
     } catch (error) {
       if (!(error instanceof ReplacedDuringScan) && error.code !== 'ENOENT') throw error;
@@ -196,7 +200,7 @@ async function restore(root, row) {
 async function open(profileHome, connectionString, runtime = {}) {
   let client, timer, busy, stopping, closing, digest;
   let names = new Set(), archives = new Map();
-  let failed = false, verifiedAt = 0;
+  let failed = false, verifiedAt = 0, deferred = 0;
   let reportedSave = false;
   const includesProfile = () => Array.from(names).some(name =>
     name.split('/').length === 3 && /\/player-[0-9a-f]{32}\.json$/.test(name));
@@ -209,11 +213,14 @@ async function open(profileHome, connectionString, runtime = {}) {
     clearInterval(timer);
     void close();
   }
-  function healthy() {
+  function leaseValid() {
     if (stopping || failed) return false;
     if (Date.now() - verifiedAt > INTERVAL * 3) fail();
     return !failed;
   }
+  // Freshness gates admissions, never the writer or its final transaction.
+  const healthy = () => leaseValid() && deferred < PAUSE_AFTER;
+  const shouldStop = () => !leaseValid() || deferred >= DRAIN_AFTER;
   async function verify() {
     check(!failed);
     const { rows } = await client.query(OWNED, LOCK);
@@ -261,10 +268,22 @@ async function open(profileHome, connectionString, runtime = {}) {
 
     async function flush(final = false) {
       await verify();
-      const snapshot = await settledSnapshot(root, digest);
-      // A busy tick can defer. Shutdown runs after the game stops and must finish cleanly.
-      if (!snapshot) { check(!final); return; }
-      if (snapshot.digest === digest || !digest && !snapshot.names.size) return;
+      let snapshot = await settledSnapshot(root, digest, deferred > 0);
+      if (!snapshot && !final && !stopping) {
+        // Avoid repeatedly sampling the same phase of a periodic Unity save.
+        await delay(150);
+        snapshot = await settledSnapshot(root, digest, true);
+      }
+      if (!snapshot) {
+        check(!final);
+        deferred++;
+        if (deferred === PAUSE_AFTER) console.warn('Save snapshot unstable. Pausing new entries.');
+        return;
+      }
+      if (snapshot.digest === digest || !digest && !snapshot.names.size) {
+        deferred = 0;
+        return;
+      }
       // Unity replaces files atomically. It does not delete accounts or saves.
       for (const name of names) check(snapshot.names.has(name));
       for (const [name, hash] of archives) check(snapshot.archives.get(name) === hash);
@@ -281,6 +300,7 @@ async function open(profileHome, connectionString, runtime = {}) {
               [snapshot.digest, payload]);
         check(result.rowCount === 1 && !failed);
         await client.query('COMMIT');
+        deferred = 0;
         digest = snapshot.digest;
         names = snapshot.names;
         archives = snapshot.archives;
@@ -295,7 +315,7 @@ async function open(profileHome, connectionString, runtime = {}) {
     }
 
     timer = (runtime.setInterval ?? setInterval)(() => {
-      if (!busy && healthy()) busy = flush().catch(fail).finally(() => { busy = null; });
+      if (!busy && leaseValid()) busy = flush().catch(fail).finally(() => { busy = null; });
       return busy;
     }, INTERVAL);
     timer.unref?.();
@@ -319,7 +339,7 @@ async function open(profileHome, connectionString, runtime = {}) {
       }
       return stopping;
     }
-    return { healthy, stop };
+    return { healthy, shouldStop, stop };
   } catch {
     failed = true;
     await close();

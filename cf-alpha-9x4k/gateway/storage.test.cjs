@@ -387,6 +387,95 @@ test('an unstable startup scan defers the tick, then captures the stable state o
   assert.equal(new Map(JSON.parse(gunzipSync(db.row.payload))).get(player), encoded('settled'));
 });
 
+async function changingFiles(t, changes = Infinity) {
+  const src = await location(t), db = {}, driver = session(db);
+  const store = await open(src.home, url, driver);
+  await src.write(recovery(realm), 'archive');
+  await src.write(realm, 'baseline');
+  await src.write(player, 'baseline');
+  await driver.tick();
+  const baseline = db.row;
+  const original = fs.open;
+  let version = 0;
+  const hook = t.mock.method(fs, 'open', async (file, ...args) => {
+    if (file === path.join(src.root, player) && version < changes) {
+      const next = 'moving-' + ++version;
+      await src.write(player, next);
+      await src.write(realm, next);
+    }
+    return original(file, ...args);
+  });
+  async function settle() {
+    hook.mock.restore();
+    await src.write(player, 'final');
+    await src.write(realm, 'final');
+  }
+  function checkFinal() {
+    assert.equal(db.commits, 2);
+    const saved = new Map(JSON.parse(gunzipSync(db.row.payload)));
+    assert.equal(saved.get(realm), encoded('final'));
+    assert.equal(saved.get(player), encoded('final'));
+    assert.equal(saved.get(recovery(realm)), encoded('archive'));
+  }
+  return { store, driver, db, baseline, settle, checkFinal };
+}
+
+test('a burst lasting three scans can settle within the same tick', async t => {
+  const {store, driver, db} = await changingFiles(t, 3);
+  await driver.tick();
+  assert.equal(db.commits, 2);
+  const saved = new Map(JSON.parse(gunzipSync(db.row.payload)));
+  assert.equal(saved.get(player), encoded('moving-3'));
+  assert.equal(saved.get(realm), encoded('moving-3'));
+  assert.equal(saved.get(recovery(realm)), encoded('archive'));
+  await store.stop();
+  assert.equal(db.commits, 2);
+});
+
+test('repeated deferrals pause entry without losing the lock and recover on a stable tick', async t => {
+  const {store, driver, db, baseline, settle, checkFinal} = await changingFiles(t);
+  for (let tick = 1; tick <= 4; tick++) {
+    await driver.tick();
+    assert.equal(db.owner, driver.client);
+    assert.equal(db.row, baseline);
+    assert.equal(db.commits, 1);
+    assert.equal(store.healthy(), tick < 3, 'readiness on deferred tick ' + tick);
+  }
+  assert.equal(store.shouldStop(), false);
+  await settle();
+  db.beforeWrite = () => assert.equal(store.healthy(), false);
+  await driver.tick();
+  assert.ok(store.healthy());
+  checkFinal();
+  await driver.tick();
+  await store.stop();
+  checkFinal();
+  assert.equal(db.owner, null);
+});
+
+test('persistent churn requests an orderly stop, retaining ownership through final save', async t => {
+  const {store, driver, db, baseline, settle, checkFinal} = await changingFiles(t);
+  for (let i = 0; i < 6; i++) await driver.tick();
+  assert.equal(db.row, baseline);
+  assert.equal(store.healthy(), false);
+  assert.equal(store.shouldStop(), true);
+  assert.equal(db.owner, driver.client);
+  await settle();
+  db.beforeWrite = () => assert.equal(db.owner, driver.client);
+  await Promise.all([store.stop(), store.stop()]);
+  checkFinal();
+  assert.equal(db.owner, null);
+});
+
+test('unstable final scan fails without replacing the last good generation', async t => {
+  const {store, driver, db, baseline} = await changingFiles(t);
+  for (let i = 0; i < 4; i++) await driver.tick();
+  await assert.rejects(store.stop(), {message: 'Profile snapshot could not be saved'});
+  assert.equal(db.row, baseline);
+  assert.equal(db.commits, 1);
+  assert.equal(db.owner, null);
+});
+
 test('a transient rename gap is retried without accepting a missing record', async t => {
   const src = await location(t), db = {}, driver = session(db);
   const store = await open(src.home, url, driver);
