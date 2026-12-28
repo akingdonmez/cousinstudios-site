@@ -213,6 +213,163 @@ const archive = scope + 'epoch-recovery/0-to-1/';
 const recovery = name => archive + name.slice(scope.length);
 const encoded = value => Buffer.from(value).toString('base64');
 
+for (const fault of ['second write', 'second rename', 'quarantine']) {
+  test('cold restore retries after ' + fault + ' failure without adopting leftovers', async t => {
+    const disk = await location(t), extra = scope + 'clan-' + 'd'.repeat(32);
+    const saved = [[account, 'new-account'], [clan, 'new-owner'], [recovery(realm), 'archive'],
+      [player, 'new-player'], [realm, 'new-realm']];
+    const row = snapshot(saved.map(([name, value]) => [name, encoded(value)]));
+    for (const [name] of saved) await disk.write(name, name === recovery(realm) ? 'archive' : 'old');
+    await disk.write(extra, 'uncommitted');
+    const db = {row}, interrupted = session(db);
+    const method = fault === 'second write' ? 'writeFile' : 'rename';
+    const original = fs[method];
+    let changes = 0, hit = false;
+    const hook = t.mock.method(fs, method, async (file, target, ...args) => {
+      const quarantine = method === 'rename' && target.endsWith('.stale');
+      if (fault === 'quarantine' ? quarantine : !quarantine && ++changes === 2) {
+        hit = true;
+        throw Object.assign(new Error('simulated interruption'), {code: 'ENOSPC'});
+      }
+      return original(file, target, ...args);
+    });
+    await assert.rejects(open(disk.home, url, interrupted), /Profile storage unavailable/);
+    hook.mock.restore();
+    assert.ok(hit);
+    assert.equal(interrupted.tick, undefined);
+    assert.equal(db.owner, null);
+    assert.equal(db.row, row);
+    assert.equal(await disk.read(recovery(realm)), 'archive');
+    const live = await Promise.all([account, clan, player, realm].map(disk.read));
+    assert.equal(live.filter(value => value === 'old').length, fault === 'quarantine' ? 4 : 3);
+    const missing = {};
+    await assert.rejects(open(disk.home, url, session(missing)), /Profile storage unavailable/);
+    assert.equal(missing.owner, null);
+    assert.equal(missing.row, undefined);
+    const retry = session(db);
+    const store = await open(disk.home, url, retry);
+    assert.equal(db.owner, retry.client);
+    for (const [name, value] of saved) assert.equal(await disk.read(name), value);
+    await assert.rejects(disk.read(extra), {code: 'ENOENT'});
+    await retry.tick();
+    await store.stop();
+    assert.equal(db.commits, undefined);
+    assert.equal(db.row, row);
+  });
+}
+
+test('cold restore cannot treat quarantine alone as an empty first boot', async t => {
+  const disk = await location(t);
+  await disk.write(clan, 'prior');
+  const db = {row: snapshot([[player, encoded('saved')]])};
+  const hook = t.mock.method(fs, 'writeFile', async () => { throw new Error('disk full'); });
+  await assert.rejects(open(disk.home, url, session(db)), /Profile storage unavailable/);
+  hook.mock.restore();
+  const dir = path.dirname(path.join(disk.root, clan));
+  const left = await fs.readdir(dir);
+  assert.equal(left.length, 1);
+  assert.ok(left[0].endsWith('.stale'));
+  await assert.rejects(open(disk.home, url, session({})), /Profile storage unavailable/);
+  const store = await open(disk.home, url, session(db));
+  assert.equal(await disk.read(player), 'saved');
+  assert.equal(await fs.readFile(path.join(dir, left[0]), 'utf8'), 'prior');
+  await store.stop();
+  assert.equal(db.commits, undefined);
+});
+
+test('cold restore transfers the byte limit in reverse write order and survives failed quarantine', async t => {
+  const src = await location(t), dest = await location(t), db = {};
+  const first = await open(src.home, url, session(db));
+  const names = [account, clan, recovery(player), recovery(realm), player, player + '.bak', realm, realm + '.bak'];
+  const block = 2 << 20;
+  for (const name of [...names].reverse()) await src.write(name, Buffer.alloc(block, names.indexOf(name) + 1));
+  await first.stop();
+  assert.equal(db.commits, 1);
+  const row = db.row;
+  const target = {row: {digest: row.digest, payload: Buffer.from(row.payload)}};
+  async function compare() {
+    for (const [i, name] of names.entries())
+      assert.ok((await fs.readFile(path.join(dest.root, name))).equals(Buffer.alloc(block, i + 1)));
+    assert.equal(target.commits, undefined);
+    assert.equal(target.row.digest, row.digest);
+  }
+  const second = await open(dest.home, url, session(target));
+  await second.stop();
+  await compare();
+  const extra = scope + 'clan-' + 'e'.repeat(32);
+  await dest.write(account, 'a');
+  await dest.write(extra, 'uncommitted');
+  const rename = fs.rename;
+  let hit = false;
+  const hook = t.mock.method(fs, 'rename', async (from, to) => {
+    if (to.endsWith('.stale')) { hit = true; throw new Error('interrupted quarantine'); }
+    await rename(from, to);
+  });
+  await assert.rejects(open(dest.home, url, session(target)), /Profile storage unavailable/);
+  hook.mock.restore();
+  assert.ok(hit);
+  const restarted = session(target);
+  const store = await open(dest.home, url, restarted);
+  await restarted.tick();
+  await store.stop();
+  await compare();
+});
+
+test('cold restore requires a final ownership check before admitting the writer', async t => {
+  const disk = await location(t);
+  const row = snapshot([[player, encoded('restored')]]);
+  const db = {row}, first = session(db), next = session(db);
+  const rename = fs.rename;
+  const hook = t.mock.method(fs, 'rename', async (from, to) => {
+    await rename(from, to);
+    if (to === path.join(disk.root, player)) db.owner = next.client;
+  });
+  await assert.rejects(open(disk.home, url, first), /Profile storage unavailable/);
+  hook.mock.restore();
+  assert.equal(first.tick, undefined);
+  assert.equal(db.owner, next.client);
+  const store = await open(disk.home, url, next);
+  assert.equal(await disk.read(player), 'restored');
+  await store.stop();
+  assert.equal(db.row, row);
+  assert.equal(db.commits, undefined);
+});
+
+for (const phase of ['reading the row', 'staging a file']) {
+  test('cold restore loses ownership while ' + phase + ' and cannot overwrite the next writer', async t => {
+    const disk = await location(t);
+    const db = {row: snapshot([[player, encoded('first')]])};
+    const a = session(db), b = session(db);
+    const read = Promise.withResolvers(), resume = Promise.withResolvers();
+    const staging = phase === 'staging a file';
+    const object = staging ? fs : a.client, method = staging ? 'writeFile' : 'query';
+    const original = object[method];
+    const hook = t.mock.method(object, method, async (...args) => {
+      const result = await original(...args);
+      if (staging || args[0].startsWith('SELECT digest')) { read.resolve(); await resume.promise; }
+      return result;
+    });
+    const old = open(disk.home, url, a);
+    await read.promise;
+    hook.mock.restore();
+    if (staging) a.client.emit('error', new Error('disconnected'));
+    else db.owner = null;
+    await Promise.resolve();
+    const next = await open(disk.home, url, b);
+    await disk.write(player, 'second');
+    await b.tick();
+    const committed = db.row;
+    resume.resolve();
+    await assert.rejects(old, /Profile storage unavailable/);
+    assert.equal(a.tick, undefined);
+    assert.equal(db.owner, b.client);
+    assert.equal(await disk.read(player), 'second');
+    await next.stop();
+    assert.equal(db.row, committed);
+    assert.equal(db.commits, 1);
+  });
+}
+
 test('reads a legacy snapshot and restores unchanged live files plus exact previous realm, profile and claim', async t => {
   const old = new Map([[account, 'account'], [clan, id], [player, '{"gold":70}'], [realm, '{"resetEpoch":0}']]);
   const db = { row: snapshot([...old].map(([name, value]) => [name, encoded(value)])) };
@@ -351,17 +508,18 @@ test('rejects rewriting an archived generation in either direction', async t => 
 
 test('recovery entries share existing byte ceilings and cannot be hard links', async t => {
   const src = await location(t), db = {};
+  const store = await open(src.home, url, session(db));
   await src.write(player, 'live');
   const file = recovery(player);
   const dest = path.join(src.root, file);
   await fs.mkdir(path.dirname(dest), { recursive: true });
   await fs.link(path.join(src.root, player), dest);
-  const store = await open(src.home, url, session(db));
   await assert.rejects(store.stop(), { message: 'Profile snapshot could not be saved' });
   assert.equal(db.row, undefined);
   await fs.unlink(dest);
-  await src.write(file, Buffer.alloc((2 << 20) + 1));
-  const large = await open(src.home, url, session(db));
+  const other = await location(t);
+  const large = await open(other.home, url, session(db));
+  await other.write(file, Buffer.alloc((2 << 20) + 1));
   await assert.rejects(large.stop(), { message: 'Profile snapshot could not be saved' });
   assert.equal(db.row, undefined);
 });

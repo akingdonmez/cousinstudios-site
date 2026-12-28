@@ -77,7 +77,7 @@ function pack(entries) {
 
 class ReplacedDuringScan extends Error {}
 
-async function capture(root) {
+async function capture(root, requireEmpty = false) {
   const entries = [];
   let bytes = 0;
   let visited = 0;
@@ -87,6 +87,10 @@ async function capture(root) {
       check(++visited <= MAX_FILES * 4);
       const parts = [...prefix, entry.name];
       const kind = entryKind(parts);
+      // A missing row is safe only for a fresh store. A stopped restore can
+      // leave just its temporary or quarantined files between two renames.
+      if (requireEmpty && entry.isFile())
+        check(kind !== 'file' && !/\.[0-9a-f-]{36}\.(?:tmp|stale)$/.test(entry.name));
       if (!kind || entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
       if (kind === 'directory') {
@@ -137,7 +141,7 @@ async function settledSnapshot(root, committed, confirm) {
   return null;
 }
 
-async function restore(root, row) {
+async function restore(root, row, verify, checkSession) {
   check(Buffer.isBuffer(row.payload) && row.payload.length <= MAX_PACK);
   const raw = await gunzip(row.payload, { maxOutputLength: MAX_PACK });
   check(createHash('sha256').update(raw).digest('hex') === row.digest);
@@ -169,8 +173,9 @@ async function restore(root, row) {
     if (files.has(name))
       check(createHash('sha256').update(files.get(name).toString('base64')).digest('hex') === digest);
   }
-  const targets = new Map();
+  const targets = [];
   for (const [name, data] of files) {
+    if (prior.archives.has(name)) continue; // Already matched the archive digest.
     const parts = name.split('/');
     const leaf = parts.pop();
     const dest = path.join(await directory(root, parts), leaf);
@@ -178,17 +183,31 @@ async function restore(root, row) {
       if (err.code !== 'ENOENT') throw err;
     });
     check(!existing || existing.isFile() && existing.nlink === 1);
-    targets.set(dest, data);
+    targets.push({dest, data, delta: data.length - (existing?.size ?? 0)});
   }
-  for (const [dest, data] of targets) {
-    const temp = dest + '.' + randomUUID() + '.tmp';
-    await fs.writeFile(temp, data, { flag: 'wx', mode: 0o600 });
-    await fs.rename(temp, dest);
-  }
+  // Both endpoints fit the capture limits. Remove extras from the active
+  // set and shrink before growing so every interrupted prefix also fits.
+  targets.sort((a, b) => a.delta - b.delta);
+  await verify();
   for (const name of prior.names) {
     if (files.has(name)) continue;
     const old = path.join(root, name);
+    checkSession();
     await fs.rename(old, old + '.' + randomUUID() + '.stale');
+  }
+  for (const {dest, data} of targets) {
+    checkSession();
+    const temp = dest + '.' + randomUUID() + '.tmp';
+    const handle = await fs.open(temp, 'wx', 0o600);
+    try {
+      try { await fs.writeFile(handle, data); }
+      finally { await handle.close(); }
+      checkSession();
+      await fs.rename(temp, dest);
+    } catch (error) {
+      await fs.unlink(temp).catch(() => {});
+      throw error;
+    }
   }
   const restored = await capture(root);
   check(restored.digest === row.digest);
@@ -258,10 +277,12 @@ async function open(profileHome, connectionString, runtime = {}) {
       '.config', 'unity3d', 'DefaultCompany', 'Chibi Frontier Survival', 'FrontierServers',
     ]);
     if (rows.length) {
-      const restored = await restore(root, rows[0]);
+      const restored = await restore(root, rows[0], verify, () => check(!failed));
       names = restored.names;
       archives = restored.archives;
       digest = restored.digest;
+    } else {
+      await capture(root, true);
     }
     await verify();
     if (includesProfile()) console.log('Game save restored.');

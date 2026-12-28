@@ -7,3 +7,12 @@
 - Altı sonuçsuz turdan sonra ağ geçidi oyunu durdurur ve kilidi bırakmadan son kaydı dener. Son taramalar da uyuşmazsa kapanış hata bildirir ve önceki sağlam arşiv kalır. Kilit kaybında bekleme süresi uygulanmaz.
 
 Yerel testler için `node --test gateway.test.cjs storage.test.cjs` çalıştırılır. Testler geçici dosyalar, sahte veritabanı ve yerel portlar kullanır.
+
+## Geri yükleme ve geri dönüş
+
+1. Yazıcıyı durdurup son başarılı kaydı ve önceki sürümü koru. Hesap verileri ayrı tutuluyorsa aynı zamana ait hesap yedeğini de ayır.
+2. Önce boş ve izole bir hedefte doğrulanmış kopyayı aç. Oyun kaydı, sahiplik, yedekler ve dönem arşivini karşılaştır. Değişiklik yapmadan tekrar açıldığında yeni kayıt yazılmamalı.
+3. Kesintide önceki dosyaları sakla. Kayıt satırı eksikse yerel dosyalar ilk kayıt olarak alınmaz. Boş hedef ile boş kaynak yalnız yeni kurulumda kullanılmalı. Eski biçimde geçerli kayıtlar okunabilir.
+4. Kontrol başarısızsa yeni yazıcıyı durdur. Önceki sürüm ve eşleşen yedekleri temiz bir hedefte doğrula. Yalnız tek yazıcıyla devam et. Arşiv çakışmasında iki kopyayı da koru.
+
+Yerel prova için `node --test --test-name-pattern="cold restore" storage.test.cjs` çalıştırılır.
