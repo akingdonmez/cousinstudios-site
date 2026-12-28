@@ -15,7 +15,21 @@ Yerel testler için `node --test gateway.test.cjs storage.test.cjs` çalıştır
 3. Kesintide önceki dosyaları sakla. Kayıt satırı eksikse yerel dosyalar ilk kayıt olarak alınmaz. Boş hedef ile boş kaynak yalnız yeni kurulumda kullanılmalı. Eski biçimde geçerli kayıtlar okunabilir.
 4. Kontrol başarısızsa yeni yazıcıyı durdur. Önceki sürüm ve eşleşen yedekleri temiz bir hedefte doğrula. Yalnız tek yazıcıyla devam et. Arşiv çakışmasında iki kopyayı da koru.
 
-Yerel prova için `node --test --test-name-pattern="cold restore" storage.test.cjs` çalıştırılır.
+### Çevrimdışı kapasite kontrolü
+
+Yalnız yazımı durdurulmuş, izole bir test kopyasında `node storage.cjs --check-offline "<mutlak dizin yolu>"` çalıştır. Kayıt alt dizinlerinin doğrudan bulunduğu kökü ver. Araç dosya oluşturmaz ve bağlantı açmaz. İlk sayı aynı zamanda çıkış kodudur.
+
+| Kod | Anlamı |
+| --- | --- |
+| 0 | Kararlı kayıtlar sınıra sığıyor. |
+| 1 | Hedef tamamen boş. Bu sonuç yedek yerine geçmez. |
+| 2 | Dizin veya veri geçersiz, okunamıyor ya da dolu dizinde tanınan kayıt yok. |
+| 3 | Bir kapasite sınırı aşıldı. İlk hedefi koru ve doğrulanmış yedeği ayrı, boş hedefte dene. |
+| 4 | Taramalar tutarsız. Yazımı durdurup yeniden dene. |
+
+0 ve 1 için sonraki üç sayı sırasıyla tanınan dosya adedi, toplam ham bayt ve toplam bayt sınırıdır. Kod 0, yedeğin sağlamlığını veya kullanılabilir disk alanını doğrulamaz. Amaç boyut ve tutarlılık kontrolüdür. Sınır aşımında dosya silme, kaydı kesme veya sınırı artırma.
+
+Yerel prova için `node --test --test-name-pattern="cold restore|offline capacity" storage.test.cjs` çalıştırılır.
 
 ## Dosya aktarımı
 

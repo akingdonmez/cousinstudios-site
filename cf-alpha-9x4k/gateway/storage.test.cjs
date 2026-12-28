@@ -8,7 +8,8 @@ const { gzipSync, gunzipSync } = require('node:zlib');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
-const { open } = require('./storage.cjs');
+const { open, inspectOffline } = require('./storage.cjs');
+const { spawnSync } = require('node:child_process');
 
 const url = 'postgres://test:never-log-this@invalid.invalid/test';
 const hash = 'a'.repeat(64);
@@ -212,6 +213,101 @@ test('never traverses a linked realm for capture or restore', async t => {
 const archive = scope + 'epoch-recovery/0-to-1/';
 const recovery = name => archive + name.slice(scope.length);
 const encoded = value => Buffer.from(value).toString('base64');
+
+function checkOfflineCommand(expected, ...args) {
+  const run = spawnSync(process.execPath, [require.resolve('./storage.cjs'), ...args],
+    {encoding: 'utf8', env: {}, windowsHide: true, timeout: 15000});
+  assert.equal(run.status, expected[0]);
+  assert.ok(run.stderr === '' && run.stdout.trim() === expected.join(' '));
+}
+
+test('offline capacity requires an explicit local root and prints aggregate numbers only', async t => {
+  const disk = await location(t);
+  const inspect = (...numbers) => checkOfflineCommand(numbers, '--check-offline', disk.root);
+  checkOfflineCommand([2]);
+  checkOfflineCommand([2], '--check-offline', '.');
+  checkOfflineCommand([2], '--check-offline', disk.root, 'extra');
+  checkOfflineCommand([2], '--check-offline', path.parse(disk.root).root);
+  inspect(2);
+  await assert.rejects(fs.lstat(disk.root), {code:'ENOENT'});
+  await fs.mkdir(disk.root, {recursive:true});
+  inspect(1, 0, 0, 16 << 20);
+  assert.deepEqual(await fs.readdir(disk.root), []);
+  await disk.write('ignored.txt', 'unrelated');
+  inspect(2);
+  checkOfflineCommand([2], '--check-offline', path.join(disk.root, 'ignored.txt'));
+  await disk.write(player, 'synthetic');
+  await disk.write(recovery(realm), 'abc');
+  await disk.write(player + '.bak', '01');
+  const before = await fs.readdir(disk.root, {recursive:true});
+  inspect(0, 3, 14, 16 << 20);
+  assert.deepEqual(await fs.readdir(disk.root, {recursive:true}), before);
+  assert.equal(await disk.read(player), 'synthetic');
+  assert.equal(await disk.read(recovery(realm)), 'abc');
+  assert.equal(await disk.read(player + '.bak'), '01');
+  await disk.write(player, Buffer.alloc((2 << 20) + 1));
+  inspect(3);
+});
+
+test('offline capacity rejects an ancestor link without scanning its target', async t => {
+  const disk = await location(t), other = await location(t);
+  await other.write(player, 'outside');
+  const linked = path.join(disk.home, 'linked');
+  await fs.symlink(other.home, linked, process.platform === 'win32' ? 'junction' : 'dir');
+  checkOfflineCommand([2], '--check-offline', path.join(linked, path.relative(other.home, other.root)));
+  assert.equal(await other.read(player), 'outside');
+});
+
+test('offline capacity reports unstable captures separately from limits and invalid paths', async t => {
+  const disk = await location(t);
+  await disk.write(player, 'initial');
+  const original = fs.open;
+  let changes = 0;
+  const hook = t.mock.method(fs, 'open', async (name, ...args) => {
+    if (name === path.join(disk.root, player)) await disk.write(player, String(++changes));
+    return original(name, ...args);
+  });
+  assert.deepEqual(await inspectOffline(disk.root), [4]);
+  hook.mock.restore();
+  assert.equal(changes, 3);
+  assert.deepEqual(await inspectOffline(disk.root), [0, 1, 1, 16 << 20]);
+});
+
+test('offline capacity keeps an oversized target intact and permits a clean restore or exactly 16 MiB', async t => {
+  const disk = await location(t), clean = await location(t);
+  const saved = [[clan, 'owner'], [recovery(realm), 'archive'], [player, 'saved']];
+  const db = {row: snapshot(saved.map(([name, value]) => [name, encoded(value)]))};
+  const original = {digest: db.row.digest, payload: Buffer.from(db.row.payload)};
+  const files = Array.from({length: 8}, (_, i) => scope + 'player-' + String(i).repeat(32) + '.json');
+  for (const [i, name] of files.entries()) await disk.write(name, Buffer.alloc(2 << 20, i + 1));
+  await disk.write(clan, 'x');
+  async function unchanged() {
+    assert.deepEqual(db.row, original);
+    assert.equal(db.commits, undefined);
+    assert.equal(await disk.read(clan), 'x');
+    const dir = path.dirname(path.join(disk.root, clan));
+    assert.deepEqual((await fs.readdir(dir)).sort(), [...files, clan].map(n => path.basename(n)).sort());
+    for (const [i, name] of files.entries())
+      assert.ok((await fs.readFile(path.join(disk.root, name))).equals(Buffer.alloc(2 << 20, i + 1)));
+  }
+  async function restoreTo(target) {
+    const store = await open(target.home, url, session(db));
+    for (const [name, value] of saved) assert.equal(await target.read(name), value);
+    await store.stop();
+    assert.deepEqual(db.row, original);
+    assert.equal(db.commits, undefined);
+  }
+  checkOfflineCommand([3], '--check-offline', disk.root);
+  await assert.rejects(open(disk.home, url, session(db)), /Profile storage unavailable/);
+  assert.equal(db.owner, null);
+  await unchanged();
+  await restoreTo(clean);
+  await unchanged();
+  // Drop only the synthetic one-byte fixture to exercise the inclusive boundary.
+  await fs.unlink(path.join(disk.root, clan));
+  checkOfflineCommand([0, 8, 16 << 20, 16 << 20], '--check-offline', disk.root);
+  await restoreTo(disk);
+});
 
 for (const fault of ['second write', 'second rename', 'quarantine']) {
   test('cold restore retries after ' + fault + ' failure without adopting leftovers', async t => {

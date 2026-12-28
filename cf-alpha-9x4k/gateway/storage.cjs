@@ -23,6 +23,11 @@ function check(value) {
   if (!value) throw new Error('Invalid profile store state');
 }
 
+class CaptureLimit extends Error {}
+function checkLimit(value) {
+  if (!value) throw new CaptureLimit('Invalid profile store state');
+}
+
 // GameSession.ServerDirectory, RealmStore, OnlineProfileStore, AccountStore and clan ownership.
 function entryKind(parts) {
   const [server, realm, file, child, archived] = parts;
@@ -66,7 +71,7 @@ async function directory(parent, parts) {
 
 function pack(entries) {
   const data = Buffer.from(JSON.stringify(entries));
-  check(data.length <= MAX_PACK);
+  checkLimit(data.length <= MAX_PACK);
   const archives = new Map();
   for (const [name, value] of entries) {
     if (name.includes('/epoch-recovery/')) archives.set(name, createHash('sha256').update(value).digest('hex'));
@@ -84,7 +89,7 @@ async function capture(root, requireEmpty = false) {
   async function walk(dir, prefix) {
     check((await fs.lstat(dir)).isDirectory());
     for await (const entry of await fs.opendir(dir)) {
-      check(++visited <= MAX_FILES * 4);
+      checkLimit(++visited <= MAX_FILES * 4);
       const parts = [...prefix, entry.name];
       const kind = entryKind(parts);
       // A missing row is safe only for a fresh store. A stopped restore can
@@ -99,15 +104,17 @@ async function capture(root, requireEmpty = false) {
       }
       if (!entry.isFile()) continue;
       const name = parts.join('/');
-      check(name.length <= 160 && entries.length < MAX_FILES);
+      check(name.length <= 160);
+      checkLimit(entries.length < MAX_FILES);
       const handle = await fs.open(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         const stat = await handle.stat();
         // A POSIX rename can unlink this descriptor between opendir and fstat.
         if (stat.nlink === 0) throw new ReplacedDuringScan();
-        check(stat.isFile() && stat.nlink === 1 && stat.size > 0 && stat.size <= MAX_FILE);
+        check(stat.isFile() && stat.nlink === 1 && stat.size > 0);
+        checkLimit(stat.size <= MAX_FILE);
         bytes += stat.size;
-        check(bytes <= MAX_TOTAL);
+        checkLimit(bytes <= MAX_TOTAL);
         const content = Buffer.alloc(stat.size + 1);
         const { bytesRead } = await handle.read(content, 0, content.length, 0);
         check(bytesRead === stat.size);
@@ -119,7 +126,7 @@ async function capture(root, requireEmpty = false) {
   }
   await walk(root, []);
   entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-  return pack(entries);
+  return { ...pack(entries), bytes, visited };
 }
 
 // During server startup one walk may overlap archive creation and replacement
@@ -368,4 +375,37 @@ async function open(profileHome, connectionString, runtime = {}) {
   }
 }
 
-module.exports = { open };
+// Offline only. No implicit directory, database connection, restore or writes.
+// Return aggregate numbers only, even if an OS error contains a private path.
+async function inspectOffline(root) {
+  try {
+    check(typeof root === 'string' && path.isAbsolute(root) && !/^[\\/]{2}/.test(root));
+    if (process.platform === 'win32') check(/^[a-z]:[\\/]/i.test(root));
+    root = path.resolve(root);
+    const base = path.parse(root).root;
+    check(root !== base);
+    let part = base;
+    for (const item of root.slice(base.length).split(path.sep)) {
+      part = path.join(part, item);
+      check((await fs.lstat(part)).isDirectory());
+    }
+    const result = await settledSnapshot(root, undefined, true);
+    if (!result) return [4];
+    // Do not label a wrong directory or quarantine leftovers as a clean target.
+    if (!result.names.size && result.visited) return [2];
+    return [result.names.size ? 0 : 1, result.names.size, result.bytes, MAX_TOTAL];
+  } catch (error) {
+    return [error instanceof CaptureLimit ? 3 : 2];
+  }
+}
+
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  const root = args.length === 2 && args[0] === '--check-offline' ? args[1] : undefined;
+  inspectOffline(root).then(numbers => {
+    process.exitCode = numbers[0];
+    console.log(numbers.join(' '));
+  });
+}
+
+module.exports = { open, inspectOffline };
