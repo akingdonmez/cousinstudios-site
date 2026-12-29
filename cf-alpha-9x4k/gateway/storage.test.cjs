@@ -97,6 +97,36 @@ test('isolated rehearsal restores all bytes without accepting damaged archives',
   await assert.rejects(rehearse({ ...row, digest: '0'.repeat(64) }));
 });
 
+test('duo copy changes only a legacy epoch and leaves parcel resolution to Unity', () => {
+  const { validate } = require('./recovery.cjs');
+  const other = 'c'.repeat(32), owners = new Set([id, other]);
+  const character = { version: 1, commanderLevel: 5, currentQuestIndex: 4, playerParcelIndex: 7 };
+  const legacy = { account: id, savedAt: 23, character };
+  const current = { ...legacy, account: other, character: { ...character, resetEpoch: 1 } };
+  const state = { version: 1, resetEpoch: 1, snapshot: { startUtc: 345, era: 1, milestone: 11 } };
+  const enc = obj => Buffer.from(JSON.stringify(obj)).toString('base64');
+  const input = (record = legacy, prior = legacy, world = state) => Buffer.from(JSON.stringify([
+    [player, enc(record)], [player + '.bak', enc(prior)], [player.replace(id, other), enc(current)], [realm, enc(world)]
+  ]));
+  const start = input();
+  const copy = validate(start, owners, true);
+  assert.deepEqual(copy.failures, []);
+  assert.equal(copy.collision, true);
+  assert.deepEqual(start, input());
+  assert.deepEqual(validate(copy.data, owners, false).failures, []);
+  const rows = new Map(JSON.parse(copy.data));
+  const carried = JSON.parse(Buffer.from(rows.get(player), 'base64'));
+  assert.equal(carried.character.resetEpoch, 1);
+  delete carried.character.resetEpoch;
+  assert.deepEqual(carried, legacy);
+  for (const [name, data] of JSON.parse(start)) if (name !== player) assert.equal(rows.get(name), data);
+  for (const invalid of [input(legacy, { ...legacy, savedAt: 24 }), input(legacy, current),
+    input({ ...legacy, milestoneFloor: 70 }), input(legacy, legacy, { ...state, pending: [{ account: id }] }),
+    input({ ...legacy, character: { ...character, clanTag: 'TEST' } })])
+    assert.ok(validate(invalid, owners, true).failures.length);
+  assert.ok(validate(start, owners, false).failures.length);
+});
+
 test('handover runs under the exclusive lease and failure never launches a writer', async t => {
   const db = {}, dest = await location(t), runtime = session(db);
   let checked = false;

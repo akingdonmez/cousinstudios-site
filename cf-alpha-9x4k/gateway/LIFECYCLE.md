@@ -23,6 +23,10 @@ Her aşamanın ilk başarılı kontrolü `chibi_recovery` şemasındaki `duo_202
 
 Geçici tabloya ve boş, özel dizine geri yükleme, bayt karşılaştırması, dönem ve sahiplik kontrolleri başarılı olmadan geçiş yapılmaz. Yeniden başlatma ilk kopyaların üzerine yazmaz. Geri dönüş için yazıcıyı durdurup en son veriyi ayrıca koru. Önceki pakete dönmek kayıtları geri sarmaz. Gerektiğinde aynı noktadan alınmış iki kopyayı ayrı ortamda doğrula. Canlı tabloya otomatik geri yükleme yoktur.
 
+Asıl tablo `public.chibi_profile_snapshot` kilit devrindeki haliyle saklanır. Ağ geçidi kilidi aldıktan sonra son kaydı yeniden okur ve yalnız bir kez `chibi_duo.chibi_profile_snapshot` kopyasını kurar. Eski ana karakter dosyasının yalnız dönem alanı kopyada 1 olur. Yedeklerin, diğer kayıtların ve diyarın içeriği değişmez. Eşit çevrimdışı parseller geçerlidir. Birlikte girişte ilk oyuncu yerinde kalır, ikinci oyuncunun yeni parselini ve konumunu oyun belirler.
+
+Yeni ilerleme yalnız `chibi_duo` içinde yazılır. İkinci aşamanın yedekleri bu kopyayı kapsar. Yeni sunucu sürümleri aynı şemayı kullanmalı. Geçişten önceki geçidi doğrudan açmak eski kaydı yeniden yazabilir. Uygulama geri dönüşünde kopyayı bilen geçit ve uyumlu çifti birlikte kullan. Yeni ilerlemeyi ayrıca doğrulamadan eski tabloyu etkinleştirme.
+
 ### Çevrimdışı kapasite kontrolü
 
 Yalnız yazımı durdurulmuş, izole bir test kopyasında `node storage.cjs --check-offline "<mutlak dizin yolu>"` çalıştır. Kayıt alt dizinlerinin doğrudan bulunduğu kökü ver. Araç dosya oluşturmaz ve bağlantı açmaz. İlk sayı aynı zamanda çıkış kodudur.
