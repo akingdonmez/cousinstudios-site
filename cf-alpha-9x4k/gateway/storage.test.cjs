@@ -8,7 +8,7 @@ const { gzipSync, gunzipSync } = require('node:zlib');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
-const { open, inspectOffline } = require('./storage.cjs');
+const { open, inspectOffline, rehearse } = require('./storage.cjs');
 const { spawnSync } = require('node:child_process');
 
 const url = 'postgres://test:never-log-this@invalid.invalid/test';
@@ -88,6 +88,29 @@ function snapshot(entries) {
   const raw = Buffer.from(JSON.stringify(entries));
   return { payload: gzipSync(raw), digest: createHash('sha256').update(raw).digest('hex') };
 }
+
+test('isolated rehearsal restores all bytes without accepting damaged archives', async () => {
+  const row = snapshot([account, player, player + '.bak', realm, realm + '.bak', clan,
+    scope + 'epoch-recovery/0-to-1/player-' + id + '.json'].sort().map(name =>
+      [name, Buffer.from(name).toString('base64')]));
+  assert.deepEqual(await rehearse(row), gunzipSync(row.payload));
+  await assert.rejects(rehearse({ ...row, digest: '0'.repeat(64) }));
+});
+
+test('handover runs under the exclusive lease and failure never launches a writer', async t => {
+  const db = {}, dest = await location(t), runtime = session(db);
+  let checked = false;
+  runtime.handover = async client => {
+    checked = db.owner === client && client === runtime.client;
+    throw new Error('restore refused');
+  };
+  await assert.rejects(open(dest.home, url, runtime), /Profile storage unavailable/);
+  assert.ok(checked);
+  assert.equal(db.owner, null);
+  assert.equal(runtime.tick, undefined);
+  assert.equal(db.row, undefined);
+  await assert.rejects(fs.stat(dest.root), { code: 'ENOENT' });
+});
 
 test('only Unity dedicated data round-trips, unchanged ticks do not write', async t => {
   const db = {}, src = await location(t), dest = await location(t), first = session(db);

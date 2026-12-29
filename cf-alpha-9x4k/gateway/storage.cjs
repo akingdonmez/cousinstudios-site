@@ -270,6 +270,10 @@ async function open(profileHome, connectionString, runtime = {}) {
       await delay(500);
     }
     await verify();
+    if (runtime.handover) {
+      await runtime.handover(client);
+      await verify();
+    }
     await client.query(`CREATE TABLE IF NOT EXISTS chibi_profile_snapshot (
       id smallint PRIMARY KEY CHECK (id = 1), digest text NOT NULL, payload bytea NOT NULL,
       updated_at timestamptz NOT NULL DEFAULT now()
@@ -408,4 +412,18 @@ if (require.main === module) {
   });
 }
 
-module.exports = { open, inspectOffline };
+// Rehearse through the same decoder as the writer, in a new private directory.
+// Never attach a timer, start Unity or write a restored generation to the live store.
+async function rehearse(row) {
+  const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'cf-restore-'));
+  try {
+    const restored = await restore(root, row, async () => {}, () => {});
+    const second = await capture(root);
+    check(second.digest === row.digest && restored.data.equals(second.data));
+    return second.data;
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+}
+
+module.exports = { open, inspectOffline, rehearse };

@@ -15,6 +15,14 @@ Yerel testler için `node --test gateway.test.cjs storage.test.cjs` çalıştır
 3. Kesintide önceki dosyaları sakla. Kayıt satırı eksikse yerel dosyalar ilk kayıt olarak alınmaz. Boş hedef ile boş kaynak yalnız yeni kurulumda kullanılmalı. Eski biçimde geçerli kayıtlar okunabilir.
 4. Kontrol başarısızsa yeni yazıcıyı durdur. Önceki sürüm ve eşleşen yedekleri temiz bir hedefte doğrula. Yalnız tek yazıcıyla devam et. Arşiv çakışmasında iki kopyayı da koru.
 
+### 29 Aralık iki kişilik geçişi
+
+`recovery.cjs` yalnız bu geçişteki iki kaynak sürümüne uygulanır. Başka bir kaynak için kendiliğinden yedek üretmez. İlk aşamada mevcut oyun korunur. İkinci aşamada şifreli çift birlikte değişir. HTTP açılmadan önce ve eski yazıcıdan kilit alındığında, Unity başlamadan önce ayrı kontroller çalışır.
+
+Her aşamanın ilk başarılı kontrolü `chibi_recovery` şemasındaki `duo_20261229_{gateway|pair}_{before|locked}` tablosuna tek uygulama tablosunun yapısını ve tüm satırını kopyalar. Aynı adın `_files` eki tüm kayıt ağacının sıkıştırılmış kopyasıdır. Bunlar aynı PostgreSQL örneğindedir. Hizmet dışı felaket yedeği veya veritabanı süresi dolmadan yapılacak taşıma için yeterli değildir.
+
+Geçici tabloya ve boş, özel dizine geri yükleme, bayt karşılaştırması, dönem ve sahiplik kontrolleri başarılı olmadan geçiş yapılmaz. Yeniden başlatma ilk kopyaların üzerine yazmaz. Geri dönüş için yazıcıyı durdurup en son veriyi ayrıca koru. Önceki pakete dönmek kayıtları geri sarmaz. Gerektiğinde aynı noktadan alınmış iki kopyayı ayrı ortamda doğrula. Canlı tabloya otomatik geri yükleme yoktur.
+
 ### Çevrimdışı kapasite kontrolü
 
 Yalnız yazımı durdurulmuş, izole bir test kopyasında `node storage.cjs --check-offline "<mutlak dizin yolu>"` çalıştır. Kayıt alt dizinlerinin doğrudan bulunduğu kökü ver. Araç dosya oluşturmaz ve bağlantı açmaz. İlk sayı aynı zamanda çıkış kodudur.

@@ -369,6 +369,11 @@ async function main() {
   if (!env.DATABASE_URL) throw Error('Storage missing');
   const { identityKey, releaseKey, sourceCommit } = await loadRelease(env);
   if (sourceCommit) console.log('Release source commit ' + sourceCommit);
+  if (!env.GH_CLIENT_ID || !env.GH_CLIENT_SECRET || users.size !== 2 || !sourceCommit)
+    throw Error('Duo access configuration missing');
+  const owners = new Set(Array.from(users, user =>
+    createHash('sha256').update(playerId(identityKey, user)).digest('hex').slice(0, 32)));
+  const recovery = await require('./recovery.cjs').prepare(env.DATABASE_URL, sourceCommit, owners);
   const server = createGateway({ origin, clientId: env.GH_CLIENT_ID, clientSecret: env.GH_CLIENT_SECRET,
     users, identityKey, releaseKey });
   server.listen(Number(env.PORT) || 10000, '0.0.0.0');
@@ -385,7 +390,7 @@ async function main() {
     }
   }
   async function boot() {
-    saves = await storage.open(world.profileHome, env.DATABASE_URL);
+    saves = await storage.open(world.profileHome, env.DATABASE_URL, recovery);
     if (stopping) return;
     console.log('Save storage ready.');
     if (!await world.start(releaseKey)) throw Error('No server');
