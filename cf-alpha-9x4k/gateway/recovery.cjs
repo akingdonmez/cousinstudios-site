@@ -12,29 +12,36 @@ const limit = 24 << 20;
 const ensure = value => { if (!value) throw Error('Recovery check failed'); };
 
 function validate(data, owners) {
-  ensure(owners.size === 2);
+  const failures = new Set();
+  const requireMatch = (valid, reason) => { if (!valid) failures.add(reason); };
+  requireMatch(owners.size === 2, 'invites');
   const files = new Map(JSON.parse(data.toString('utf8')));
   const parse = file => JSON.parse(Buffer.from(files.get(file), 'base64').toString('utf8').replace(/^\uFEFF/, ''));
   const realms = Array.from(files.keys()).filter(n => /^dedicated-17777\/[a-f0-9]{64}\/realm-[a-f0-9]{16}\.json$/.test(n));
-  ensure(realms.length === 1);
+  if (realms.length !== 1) return ['realm path'];
   const prefix = realms[0].split('/').slice(0, 2).join('/') + '/';
   const realm = parse(realms[0]);
-  ensure(realm.version === 1 && realm.resetEpoch === 1 && realm.snapshot.startUtc > 0 &&
-    realm.snapshot.era >= 1 && Number.isInteger(realm.snapshot.milestone));
+  requireMatch(realm.version === 1 && realm.snapshot.startUtc > 0 &&
+    realm.snapshot.era >= 1 && Number.isInteger(realm.snapshot.milestone), 'realm format');
+  requireMatch(realm.resetEpoch === 1, (realm.resetEpoch ?? 0) === 0 ? 'legacy realm' : 'realm epoch');
   const parcels = new Set();
   for (const file of files.keys()) {
-    ensure(file.startsWith(prefix));
+    requireMatch(file.startsWith(prefix), 'extra realm');
     const match = /^player-([a-f0-9]{32})\.json$/.exec(file.slice(prefix.length));
     if (!match) continue;
     const profile = parse(file), c = profile.character;
-    ensure(owners.has(match[1]) && profile.account === match[1] && profile.savedAt > 0 &&
-      !files.has(prefix + 'accounts/' + match[1] + '.json'));
-    ensure(c.version === 1 && c.resetEpoch === 1 && c.commanderLevel >= 1 &&
-      Number.isInteger(c.currentQuestIndex) && c.currentQuestIndex >= 0 &&
-      Number.isInteger(c.playerParcelIndex) && c.playerParcelIndex >= 0 && !parcels.has(c.playerParcelIndex));
+    requireMatch(owners.has(match[1]), 'invite mapping');
+    requireMatch(profile.account === match[1] && profile.savedAt > 0, 'profile owner');
+    requireMatch(!files.has(prefix + 'accounts/' + match[1] + '.json'), 'linked account');
+    requireMatch(c.version === 1 && c.commanderLevel >= 1, 'character format');
+    requireMatch(c.resetEpoch === 1, (c.resetEpoch ?? 0) === 0 ? 'legacy character' : 'character epoch');
+    requireMatch(Number.isInteger(c.currentQuestIndex) && c.currentQuestIndex >= 0, 'quest');
+    requireMatch(Number.isInteger(c.playerParcelIndex) && c.playerParcelIndex >= 0 &&
+      !parcels.has(c.playerParcelIndex), 'parcel');
     parcels.add(c.playerParcelIndex);
   }
-  ensure(parcels.size > 0);
+  requireMatch(parcels.size > 0, 'missing player');
+  return Array.from(failures);
 }
 
 async function checkpoint(client, release, phase, owners) {
@@ -43,6 +50,7 @@ async function checkpoint(client, release, phase, owners) {
   // Names derive exclusively from the fixed labels above. Never overwrite a checkpoint.
   const base = 'chibi_recovery.duo_20261229_' + stage + '_' + phase;
   let step = 'inventory';
+  let committed = false;
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
   try {
     await client.query("SET LOCAL lock_timeout = '4s'");
@@ -79,13 +87,22 @@ async function checkpoint(client, release, phase, owners) {
       step = 'reopen';
       data = await rehearse(live);
     }
-    step = 'epoch and ownership';
-    validate(data, owners);
+    step = 'record format';
+    const failures = validate(data, owners);
+    // Keep a byte-verified recovery point even if Unity cannot safely load it.
+    // Never expose values, paths, identifiers or exceptions in diagnostics.
+    if (failures.length) step = failures.join(', ');
+    if (failures.length && phase === 'locked') throw Error('Incompatible save');
     await client.query('COMMIT');
+    committed = true;
+    if (failures.length) {
+      console.log('Duo database and tree recovery copy retained.');
+      throw Error('Incompatible save');
+    }
     console.log('Duo ' + stage + ' ' + phase + (exists.present ? ' rechecked' : ' backup and restore verified') +
       ' (database, tree, epoch 1, ownership, parcels, quests, realm).');
   } catch {
-    await client.query('ROLLBACK').catch(() => {});
+    if (!committed) await client.query('ROLLBACK').catch(() => {});
     console.error('Duo recovery stopped at ' + step + '.');
     throw Error('Duo recovery unavailable');
   }
